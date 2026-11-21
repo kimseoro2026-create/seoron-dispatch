@@ -32,6 +32,9 @@ simulation:
     hospital_escort: 8          # 동행 가능(가사도 가능)
     household_support: 12       # 가사 전담
   shift: {start: "09:00", end: "18:00", break_start: "12:00", break_minutes: 60, max_work_minutes: 480}
+  # 근무 규정(2026-11-22 사용자 확인): 휴게는 12~14시 중 1시간. 병원 대기 중 쉬는 것은 진료 시간이 일정치 않아
+  # 휴게로 정해 둘 수 없다. 8시 출근은 아직 불가. 실험 시나리오의 휴게 시각은 이 창 안에서만 고른다.
+  break_rule: {window_start: "12:00", window_end: "14:00"}
   requests_per_day_mean: 60
   service_mix: {hospital_escort: 0.4, household_support: 0.6}
   escort_hospital_stay_minutes: [120, 240]   # 접수·대기·진료·수납·약국

@@ -76,8 +76,8 @@ with st.expander("실험 조건과 비용 가정", expanded=False):
         f"{won(c.get('transport_krw_per_min'))}\n"
         "- 추가 인력은 기존 동행 인력의 근무시간·휴게·출발지를 그대로 복제해 다시 배정했습니다. "
         "부족한 시간을 '몇 명 부족'으로 환산하지 않습니다.\n"
-        "- 휴게 분산(11·12·13·14시 시작)은 유급시간이 같아 추가 인건비를 0으로 계산했습니다. "
-        "근무 규정상 가능한지는 확인하지 않았습니다.")
+        "- 근무 규정: 휴게는 12~14시 중 1시간, 8시 출근은 아직 불가(기관 확인). '휴게 12·13시 나눔'은 이 규정 안이며 "
+        "유급시간이 같아 추가 인건비를 0으로 계산했습니다. '규정 밖'이라고 적힌 시나리오는 예전 실험으로, 그대로 운영할 수 없습니다.")
 
 algo = st.radio("배정 방식", ["optimize", "nearest"], horizontal=True,
                 format_func={"optimize": "AI 최적화", "nearest": "근거리(기존 방식, 참고)"}.get)
@@ -210,11 +210,11 @@ st.caption("모든 내려받기 파일에 실험 파일 이름과 가정이 함�
 st.subheader("4. 조건을 직접 바꿔 다시 계산하기")
 st.caption("같은 요청에서 인력·휴게·근무 시간만 바꿔 '현재'와 나란히 계산합니다. 추가 인력은 기존 동행 인력의 근무패턴·출발지를 "
            "복제하고, 근무 연장은 근무 끝과 하루 최대 근무를 함께 늘립니다. 부족 시간을 '몇 명 부족'으로 바꾸지 않습니다.")
-from simulator.report import Scenario, custom_compare  # noqa: E402
+from simulator.report import BREAK_12_13, Scenario, custom_compare  # noqa: E402
 
 q1, q2, q3, q4 = st.columns(4)
 c_add = q1.number_input("동행 인력 추가(명)", 0, 5, 0)
-c_stag = q2.checkbox("휴게 분산", help="휴게 시작을 인력마다 11·12·13·14시로 나눕니다(유급시간 같음).")
+c_stag = q2.checkbox("휴게 12·13시 나눔", help="휴게 시작을 인력마다 12시·13시로 번갈아 둡니다. 규정(12~14시 중 1시간) 안, 유급시간 같음.")
 c_scope = q3.selectbox("근무 연장 대상", ["없음", "동행 가능 인력", "모든 인력"])
 c_ext = q4.selectbox("근무 끝 늦추기", [0, 30, 60, 90, 120], format_func=lambda m: f"+{m}분" if m else "0분",
                      disabled=c_scope == "없음")
@@ -224,9 +224,9 @@ c_algo = q6.selectbox("배정 방식", ["nearest", "optimize"], format_func={"ne
 st.caption("협약기관 추가 조건은 협약 자료가 없어(후속 단계) 계산하지 않습니다.")
 ext = 0 if c_scope == "없음" else int(c_ext)
 custom = Scenario("custom", "직접 고른 조건: " + " · ".join(
-    x for x in [f"동행 +{c_add}" if c_add else "", "휴게 분산" if c_stag else "",
+    x for x in [f"동행 +{c_add}" if c_add else "", "휴게 12·13시 나눔" if c_stag else "",
                 f"{c_scope} 근무 +{ext}분" if ext else ""] if x) or "직접 고른 조건(바꾼 것 없음)",
-    add=int(c_add), staggered=bool(c_stag), extend_end=ext, extend_scope="all" if c_scope == "모든 인력" else "escort")
+    add=int(c_add), break_starts=BREAK_12_13 if c_stag else (), extend_end=ext, extend_scope="all" if c_scope == "모든 인력" else "escort")
 if st.button("다시 계산", type="primary", disabled=not (c_add or c_stag or ext)):
     with st.spinner("같은 요청으로 다시 계산하는 중…"):
         st.session_state["custom_cmp"] = custom_compare(DATA, custom, n_days=int(c_days), algorithm=c_algo,

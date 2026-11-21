@@ -22,7 +22,9 @@ class Scenario:
     key: str
     label: str
     add: int = 0            # 동행 가능 인력 추가(기존 동행 인력의 근무패턴 복제)
-    staggered: bool = False  # 휴게 시작을 11·12·13·14시로 나눔
+    staggered: bool = False  # 휴게 시작을 11·12·13·14시로 나눔 — 근무 규정(12~14시 중 1시간) 밖, 예전 실험 재현용
+    break_starts: tuple = ()  # 휴게 시작 시각(분)을 worker_id 순서로 돌아가며 배정. 규정 안 시나리오용
+    escort_break: int | None = None  # 동행 가능 인력만 휴게 시작을 이 시각(분)으로(break_starts 뒤에 적용)
     extend_end: int = 0      # 특정 시간대 근무 확대: 근무 끝을 이만큼(분) 늦춤(FR-42). 하루 최대 근무도 같이 늘림
     extend_scope: str = "escort"   # escort(동행 가능 인력) / all(모든 인력)
     shift_offset: int = 0    # 동행 가능 인력의 근무 시작·끝을 같이 옮김(분, 음수 = 앞당김). 근무 길이는 그대로
@@ -32,7 +34,23 @@ class Scenario:
         out = change_staffing(instance, add=self.add) if self.add else instance
         out = move_shifts(out, self.shift_offset, self.offset_every) if self.shift_offset else out
         out = stagger_breaks(out) if self.staggered else out
+        out = stagger_breaks(out, self.break_starts) if self.break_starts else out
+        out = set_escort_break(out, self.escort_break) if self.escort_break is not None else out
         return extend_shifts(out, self.extend_end, self.extend_scope) if self.extend_end else out
+
+
+def set_escort_break(instance: dict, start: int) -> dict:
+    """동행 가능 인력의 휴게 시작만 start(분)로 바꾼 새 instance. 휴게 길이는 그대로. 근무시간 밖이면 오류."""
+    workers = []
+    for w in instance["workers"]:
+        w = dict(w)
+        if "hospital_escort" in (w.get("skills") or []):
+            lo, hi = int(w["shift_start_min"]), int(w["shift_end_min"]) - int(w.get("break_minutes") or 0)
+            if not lo <= int(start) <= hi:
+                raise ValueError(f"{w['worker_id']} 휴게 시작 {start}분이 근무시간 밖입니다")
+            w["break_start_min"] = int(start)
+        workers.append(w)
+    return dict(instance, workers=workers)
 
 
 def move_shifts(instance: dict, minutes: int, every: int = 1) -> dict:
@@ -76,21 +94,34 @@ def extend_shifts(instance: dict, minutes: int, scope: str = "escort") -> dict:
     return dict(instance, workers=workers)
 
 
+BREAK_12_13 = (720, 780)          # 12시·13시 — 규정(12~14시 중 1시간) 안
+BREAK_12_1230_13 = (720, 750, 780)
+
+# 기본 리포트: 근무 규정 안의 시나리오만(2026-11-22 확인: 휴게 12~14시 중 1시간, 8시 출근 불가)
 SCENARIOS = [
     Scenario("base", "현재(휴게 12시 동일)"),
     Scenario("add1", "동행 인력 +1", add=1),
     Scenario("add2", "동행 인력 +2", add=2),
-    Scenario("stagger", "휴게 분산", staggered=True),
-    Scenario("stagger_add1", "휴게 분산 + 동행 인력 +1", add=1, staggered=True),
-    Scenario("stagger_add2", "휴게 분산 + 동행 인력 +2", add=2, staggered=True),
+    Scenario("brk2", "휴게 12·13시 나눔", break_starts=BREAK_12_13),
+    Scenario("brk2_add1", "휴게 12·13시 나눔 + 동행 인력 +1", add=1, break_starts=BREAK_12_13),
+    Scenario("brk2_add2", "휴게 12·13시 나눔 + 동행 인력 +2", add=2, break_starts=BREAK_12_13),
 ]
-# 병원동행 개선 실험용(기본 6개 리포트에는 넣지 않음). 모두 추가 인건비 0.
-ESCORT_SCENARIOS = [
-    Scenario("stagger_early30", "휴게 분산 + 동행 인력 30분 일찍 출근", staggered=True, shift_offset=-30),
-    Scenario("stagger_early60", "휴게 분산 + 동행 인력 60분 일찍 출근", staggered=True, shift_offset=-60),
-    Scenario("stagger_split60", "휴게 분산 + 동행 인력 절반만 60분 일찍 출근", staggered=True, shift_offset=-60, offset_every=2),
+RULE_EXTRA = [
+    Scenario("brk3", "휴게 12·12시30분·13시 나눔", break_starts=BREAK_12_1230_13),
+    Scenario("brk2_esc13", "휴게 12·13시 나눔, 동행 인력은 13시", break_starts=BREAK_12_13, escort_break=780),
 ]
-ALL_SCENARIOS = SCENARIOS + ESCORT_SCENARIOS
+# 근무 규정 밖(예전 실험 결과를 읽기 위해 남김). 화면·보고서에서 '규정 밖'으로 표시한다.
+OUT_OF_RULE = [
+    Scenario("stagger", "휴게 11~14시 분산(규정 밖)", staggered=True),
+    Scenario("stagger_add1", "휴게 11~14시 분산 + 동행 인력 +1(규정 밖)", add=1, staggered=True),
+    Scenario("stagger_add2", "휴게 11~14시 분산 + 동행 인력 +2(규정 밖)", add=2, staggered=True),
+    Scenario("stagger_early30", "휴게 11~14시 분산 + 동행 인력 30분 일찍 출근(규정 밖)", staggered=True, shift_offset=-30),
+    Scenario("stagger_early60", "휴게 11~14시 분산 + 동행 인력 60분 일찍 출근(규정 밖)", staggered=True, shift_offset=-60),
+    Scenario("stagger_split60", "휴게 11~14시 분산 + 동행 인력 절반만 60분 일찍 출근(규정 밖)", staggered=True,
+             shift_offset=-60, offset_every=2),
+]
+ESCORT_SCENARIOS = OUT_OF_RULE[3:]   # 예전 이름 호환
+ALL_SCENARIOS = SCENARIOS + RULE_EXTRA + OUT_OF_RULE
 BY_KEY = {s.key: s for s in ALL_SCENARIOS}
 
 

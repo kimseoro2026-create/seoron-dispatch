@@ -182,7 +182,25 @@ def change_staffing(instance: dict, retrain: int = 0, add: int = 0) -> dict:
     return dict(instance, workers=workers)
 
 
-DEFAULT_BREAK_STARTS = (660, 720, 780, 840)   # 11·12·13·14시
+DEFAULT_BREAK_STARTS = (660, 720, 780, 840)   # 11·12·13·14시 — 근무 규정(12~14시 중 1시간) 밖. 예전 실험 재현용
+
+
+def break_rule_window() -> tuple[int, int]:
+    """config simulation.break_rule 의 휴게 허용 창(분). 설정이 없으면 12~14시."""
+    import yaml
+    p = Path(__file__).resolve().parent.parent / "config" / "region.yaml"
+    rule = ((yaml.safe_load(p.read_text(encoding="utf-8")) or {}).get("simulation") or {}).get("break_rule") or {}
+    hm = lambda t: int(str(t)[:2]) * 60 + int(str(t)[3:5])
+    return hm(rule.get("window_start", "12:00")), hm(rule.get("window_end", "14:00"))
+
+
+def break_within_rule(worker: dict, window: tuple[int, int] | None = None) -> bool:
+    """휴게(시작~끝)가 규정 창 안에 있는가."""
+    lo, hi = window or break_rule_window()
+    b = worker.get("break_start_min")
+    if b is None:
+        return True
+    return lo <= int(b) and int(b) + int(worker.get("break_minutes") or 0) <= hi
 
 
 def stagger_breaks(instance: dict, starts: Iterable[int] = DEFAULT_BREAK_STARTS) -> dict:
