@@ -30,18 +30,10 @@ NONE = "(연결 안 함)"
 
 store = Store()
 
-st.markdown(
-    """
-    <div style='background:#fff3cd;border:1px solid #ffc107;border-radius:6px;
-         padding:8px 16px;margin-bottom:12px;font-size:0.875rem;color:#856404;'>
-    ⚠️ <b>가상 데이터 기반 실험</b> — 실제 어르신 정보를 올리지 마세요. 올린 파일의 원문은 저장하지 않습니다.
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
-st.title("자료 불러오기")
+if not globals().get("EMBEDDED"):
+    st.title("자료 불러오기")
 st.caption("기관에서 쓰던 요청 목록(CSV)을 한꺼번에 가져옵니다. 가져온 요청은 **'검토 전'**으로만 들어가고, "
-           "담당자가 '확인 완료'를 눌러야 '하루 배정 비교' 계산에 들어갑니다.")
+           "담당자가 '확인 완료'를 눌러야 '배정·승인' 계산에 들어갑니다.")
 
 c1, c2, c3 = st.columns(3)
 c1.info("**① 자료 고르기**\n\nCSV 파일, 붙여넣기, 예시 자료")
@@ -161,7 +153,7 @@ if last:
 # ── 검토 대기 요청 → 확인 완료 ───────────────────────────────────────────
 st.divider()
 st.subheader("검토 대기 요청")
-st.caption("가져온 요청을 확인하고 '확인 완료'를 누르면 그 날짜의 '하루 배정 비교' 계산에 들어갑니다. "
+st.caption("가져온 요청을 확인하고 '확인 완료'를 누르면 그 날짜의 '배정·승인' 계산에 들어갑니다. "
            "보류·취소는 사유가 필요합니다.")
 waiting = [r for r in store.requests(source="import") if r["status"] in ("draft", "needs_review")]
 if not waiting:
@@ -201,7 +193,7 @@ else:
             n = store.review_requests(ids, action, actor=reviewer.strip(), reason=reason.strip())
             st.session_state.pop("select_all_waiting", None)
             st.session_state["review_msg"] = (f"{n}건을 '{action}'(으)로 처리했습니다."
-                                              + (" '하루 배정 비교'에서 그 날짜를 고르면 계산에 들어갑니다."
+                                              + (" '배정·승인'에서 그 날짜를 고르면 계산에 들어갑니다."
                                                  if action == "확인 완료" else ""))
             st.rerun()
 if st.session_state.get("review_msg"):

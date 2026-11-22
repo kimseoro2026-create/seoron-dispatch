@@ -1,0 +1,48 @@
+"""리뉴얼한 화면(효과 요약, 묶음 화면)이 예외 없이 뜨는지, 메뉴가 네 묶음인지."""
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def _app(name):
+    from streamlit.testing.v1 import AppTest
+    return AppTest.from_file(str(ROOT / "app" / name), default_timeout=120)
+
+
+def test_effect_summary_renders_from_experiment_files():
+    from simulator.real_summary import latest_real_files
+    if not latest_real_files(ROOT / "data" / "experiments"):
+        pytest.skip("실제 조건 실험 파일 없음")
+    at = _app("effect_summary.py").run()
+    assert not at.exception, [e.message for e in at.exception]
+    labels = [m.label for m in at.metric]
+    assert labels == ["지금 방식", "AI 최적화", "추가 인건비", "규칙 위반"]
+    assert at.metric[3].value == "0건"
+
+
+@pytest.mark.parametrize("page,second", [("request_intake.py", "CSV 자료 불러오기"), ("people.py", "한 사람 일정 보기")])
+def test_combined_pages_switch_views(page, second):
+    at = _app(page).run()
+    assert not at.exception, [e.message for e in at.exception]
+    assert len(at.title) == 1                      # 묶음 제목만(안쪽 화면 제목은 생략)
+    at.session_state[{"request_intake.py": "intake_view", "people.py": "people_view"}[page]] = second
+    at.run()
+    assert not at.exception, [e.message for e in at.exception]
+
+
+def test_main_menu_has_four_groups():
+    src = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    for g in ("오늘 운영", "인력", "효과·리포트", "설정"):
+        assert f'"{g}":' in src
+    for f in ("status_board.py", "request_intake.py", "day_compare.py", "events.py", "people.py",
+              "effect_summary.py", "shortage_report.py", "lab.py", "sources.py"):
+        assert (ROOT / "app" / f).exists() and f in src
+
+
+def test_no_page_shadows_a_package():
+    """app/ 아래 페이지 이름이 최상위 패키지와 같으면 import 가 페이지 파일을 잡는다(intake 충돌 재발 방지)."""
+    pkgs = {p.name for p in ROOT.iterdir() if p.is_dir() and (p / "__init__.py").exists()}
+    pages = {p.stem for p in (ROOT / "app").glob("*.py")}
+    assert not (pkgs & pages), pkgs & pages

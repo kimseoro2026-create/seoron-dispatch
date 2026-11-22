@@ -24,3 +24,53 @@ def summarize_real(paths: list[Path]) -> pd.DataFrame:
         "관측수": g.size(),
     }).reset_index()
     return out
+
+
+RHOS = ("0.6", "0.9", "1.1")
+BREAKS = ("base", "brk2")       # 휴게 모두 12시 / 12·13시 나눔
+
+
+def latest_real_files(exp_dir: Path) -> dict[tuple[str, str], Path]:
+    """(휴게, 부하율) → 가장 최근 실제 조건 실험 파일. 파일 이름의 시각으로 고른다(배포 서버의 수정 시각은 믿지 않는다)."""
+    out = {}
+    for k in BREAKS:
+        for r in RHOS:
+            files = sorted(Path(exp_dir).glob(f"lab-m2-real_{k}_r{r}-*[0-9].csv"), key=lambda p: p.name)
+            if files:
+                out[(k, r)] = files[-1]
+    return out
+
+
+def _by_day(d: pd.DataFrame, algo: str) -> pd.Series:
+    return d[d["algorithm"] == algo].set_index(["service_date", "seed"])["unique_beneficiaries"]
+
+
+def effect_view(base: pd.DataFrame, chosen: pd.DataFrame) -> dict:
+    """효과 요약 화면의 숫자. base = 휴게 모두 12시(지금 운영), chosen = 고른 휴게 운영. 같은 부하율이어야 한다.
+
+    '지금 방식'은 base 의 신청순이다. 더 돌본 어르신은 같은 날·같은 시드끼리 (chosen 최적화 − base 신청순)의 평균.
+    """
+    now = _by_day(base, "request_order")
+    ai = _by_day(chosen, "optimize")
+    diff = (ai - now).dropna()
+    near = _by_day(chosen, "nearest")
+    vs_near = (ai - near).dropna()
+    opt = chosen[chosen["algorithm"] == "optimize"]
+    means = chosen.groupby("algorithm")["unique_beneficiaries"].mean().to_dict()
+    both = base if chosen is base else pd.concat([base, chosen])   # 같은 운영을 고르면 한 번만 센다
+    return {
+        "now": float(now.mean()),
+        "means": {k: float(v) for k, v in means.items()},
+        "gain": float(diff.mean()),
+        "gain_pct": float(ai.mean() / now.mean() - 1) * 100 if now.mean() else float("nan"),
+        "vs_nearest": float(vs_near.mean()),
+        "vs_nearest_win": int((vs_near > 0).sum()),
+        "vs_nearest_lose": int((vs_near < 0).sum()),
+        "n_pairs": int(len(diff)),
+        "violations": int(both["violations"].sum()),
+        "n_runs": int(len(both)),
+        "escort_assigned": float(opt["assigned_escort"].mean()) if "assigned_escort" in opt else float("nan"),
+        "escort_requests": float(opt["requests_escort"].mean()) if "requests_escort" in opt else float("nan"),
+        "travel": chosen.groupby("algorithm")["travel_minutes"].mean().to_dict(),
+        "travel_now": float(base[base["algorithm"] == "request_order"]["travel_minutes"].mean()),
+    }

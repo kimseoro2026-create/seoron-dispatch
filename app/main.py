@@ -1,16 +1,12 @@
 """서로ON 돌봄배정 AI — 화면 진입점.
 
-Streamlit Cloud 의 Main file 은 이 파일(app/main.py)이다. 페이지:
-  - 오늘의 현황 (status_board.py): 날짜별 요청 상태 집계, 먼저 볼 것(첫 화면)
-  - 하루 배정 비교 (day_compare.py): 세 방식 비교, 타임라인, 미배정 사유, 승인, 30일 실험
-  - 취소·지연 대응 (events.py): 확정 일정에 취소·지연 등록 → 바뀔 일정 제안 → 담당자 적용
-  - 자료 불러오기 (import_data.py): CSV → 검토 전 요청 → 담당자 확인
-  - 인력·근무 (workers.py): 수행 서비스·자격 기한·근무·휴게, 날짜별 휴무, 근무표 CSV
-  - 인력 일정(읽기 전용) (worker_schedule.py): 인력 한 명의 확정 일정·필요 정보(W08 최소판)
-  - 요청 카드 검토 (request_cards.py): 요청 원문 → 요청 카드 자동 정리와 담당자 확인
-  - 효과 검증 실험실 (lab.py): 저장된 실험·새 실험·다음 주 수요
-  - 데이터 연결·출처 (sources.py): 외부 자원 상태(키 값은 보이지 않음)
-  - 부족 자원·비용 리포트 (shortage_report.py): 휴게 운영·인력 시나리오 비교, 미배정 진단, 비용
+Streamlit Cloud 의 Main file 은 이 파일(app/main.py)이다. 메뉴는 네 묶음이다.
+  오늘 운영   오늘의 현황(status_board) · 요청 접수(request_intake: request_cards + import_data)
+              · 배정·승인(day_compare) · 취소·지연 대응(events)
+  인력        인력·근무(people: workers + worker_schedule)
+  효과·리포트 효과 요약(effect_summary) · 부족 자원·비용(shortage_report) · 실험실(lab)
+  설정        데이터 연결·출처(sources)
+'가상 데이터 기반 실험' 배너는 여기서 한 번만 그린다.
 """
 from __future__ import annotations
 
@@ -31,16 +27,32 @@ from app._fresh import reload_stale  # noqa: E402
 reload_stale(ROOT)
 
 APP_DIR = Path(__file__).resolve().parent
-nav = st.navigation([
-    st.Page(str(APP_DIR / "status_board.py"), title="오늘의 현황", icon="🏠", default=True),
-    st.Page(str(APP_DIR / "day_compare.py"), title="하루 배정 비교", icon="📅"),
-    st.Page(str(APP_DIR / "events.py"), title="취소·지연 대응", icon="🔁"),
-    st.Page(str(APP_DIR / "import_data.py"), title="자료 불러오기", icon="📥"),
-    st.Page(str(APP_DIR / "workers.py"), title="인력·근무", icon="👥"),
-    st.Page(str(APP_DIR / "worker_schedule.py"), title="인력 일정(읽기 전용)", icon="🗓️"),
-    st.Page(str(APP_DIR / "request_cards.py"), title="요청 카드 검토", icon="📝"),
-    st.Page(str(APP_DIR / "shortage_report.py"), title="부족 자원·비용 리포트", icon="📊"),
-    st.Page(str(APP_DIR / "lab.py"), title="효과 검증 실험실", icon="🧪"),
-    st.Page(str(APP_DIR / "sources.py"), title="데이터 연결·출처", icon="🔌"),
-])
+
+
+def _page(name: str, title: str, icon: str, **kw):
+    return st.Page(str(APP_DIR / name), title=title, icon=icon, **kw)
+
+
+nav = st.navigation({
+    "오늘 운영": [
+        _page("status_board.py", "오늘의 현황", ":material/home:", default=True),
+        _page("request_intake.py", "요청 접수", ":material/inbox:"),
+        _page("day_compare.py", "배정·승인", ":material/event_available:"),
+        _page("events.py", "취소·지연 대응", ":material/sync_problem:"),
+    ],
+    "인력": [_page("people.py", "인력·근무", ":material/group:")],
+    "효과·리포트": [
+        _page("effect_summary.py", "효과 요약", ":material/insights:"),
+        _page("shortage_report.py", "부족 자원·비용", ":material/payments:"),
+        _page("lab.py", "실험실", ":material/science:"),
+    ],
+    "설정": [_page("sources.py", "데이터 연결·출처", ":material/cable:")],
+})
+
+st.markdown(
+    "<div style='border-left:3px solid #e0a100;padding:4px 12px;margin-bottom:8px;font-size:0.85rem;"
+    "color:inherit;opacity:0.85;'><b>가상 데이터 기반 실험</b> · 어르신·인력·요청은 모두 가상입니다. "
+    "실제 개인정보를 넣지 마세요.</div>",
+    unsafe_allow_html=True,
+)
 nav.run()

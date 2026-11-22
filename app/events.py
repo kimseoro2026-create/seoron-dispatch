@@ -28,15 +28,6 @@ REASONS = ["대상자 요청", "건강 상태 변화", "병원 사정(대기·�
 
 store = Store()
 
-st.markdown(
-    """
-    <div style='background:#fff3cd;border:1px solid #ffc107;border-radius:6px;
-         padding:8px 16px;margin-bottom:12px;font-size:0.875rem;color:#856404;'>
-    ⚠️ <b>가상 데이터 기반 실험</b> — 실제 어르신·인력 정보를 사용하지 않습니다.
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
 st.title("취소·지연 대응")
 st.caption("확정된 일정에 취소나 지연이 생기면 여기에 등록하세요. 바뀔 일정을 먼저 보여주고, **담당자가 '적용'을 눌러야** 바뀝니다. "
            "이미 시작한 돌봄은 지키고, 비워진 시간만 다시 맞춥니다. 어르신·인력에게 알림을 보내지 않습니다(연락은 담당자가 합니다).")
@@ -76,7 +67,7 @@ version = store.schedule_version(date)
 
 st.subheader(f"{date} 확정 일정")
 if not confirmed:
-    st.info("이 날짜에 확정된 일정이 없습니다. '하루 배정 비교'에서 승인한 뒤 사용하세요. "
+    st.info("이 날짜에 확정된 일정이 없습니다. '배정·승인'에서 승인한 뒤 사용하세요. "
             "확정되지 않은 요청의 취소는 지금도 등록할 수 있습니다.")
 else:
     st.caption(f"확정 {len(confirmed)}건 · 인력 {len({c['worker_id'] for c in confirmed})}명 · 일정 버전 {version}")
@@ -183,4 +174,4 @@ else:
         "기록 시각": e["received_at"][:16].replace("T", " "),
     } for e in evs]), hide_index=True, width="stretch")
 st.caption("같은 이벤트를 다시 적용하면 한 번만 반영됩니다. 30일 동안 취소·지연이 생기는 상황의 효과는 "
-           "'하루 배정 비교' 아래 '취소·지연이 생겼을 때(30일 재생 실험)'에서 봅니다.")
+           "'배정·승인' 아래 '취소·지연이 생겼을 때(30일 재생 실험)'에서 봅니다.")

@@ -34,15 +34,6 @@ REASON_KO = {
 
 store = Store()
 
-st.markdown(
-    """
-    <div style='background:#fff3cd;border:1px solid #ffc107;border-radius:6px;
-         padding:8px 16px;margin-bottom:12px;font-size:0.875rem;color:#856404;'>
-    ⚠️ <b>가상 데이터 기반 실험</b> — 실제 어르신·인력 정보를 사용하지 않습니다.
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
 st.title("오늘의 돌봄 현황")
 
 
@@ -96,7 +87,7 @@ st.caption(f"집계 시각 {now.strftime('%Y-%m-%d %H:%M')} · 데이터: **가�
 run = status["run"]
 if run is None:
     st.info(f"{date}은(는) 지금 자료로 '{algorithm}' 계산을 한 기록이 없습니다. 그래서 확인된 요청은 '계산 전'으로 보입니다. "
-            "왼쪽 메뉴 '하루 배정 비교'에서 이 날짜를 고르면 계산되고, 여기에서 제안·미배정이 보입니다.")
+            "왼쪽 메뉴 '배정·승인'에서 이 날짜를 고르면 계산되고, 여기에서 제안·미배정이 보입니다.")
 else:
     st.caption(f"기준 배정안: {algorithm} · 계산 실행 ID `{run['run_id']}` · 계산 시각 "
                f"{run['created_at'][:16].replace('T', ' ')}")
@@ -108,7 +99,7 @@ _bad = confirmed_conflicts(store, DATA, [date])
 if _bad:
     st.warning(f"확정 일정 {len(_bad)}건이 지금 인력·근무 조건과 맞지 않습니다: "
                + ", ".join(sorted({b['request_id'] or '-' for b in _bad}))
-               + ". '취소·지연 대응' 또는 '하루 배정 비교'의 확정 해제로 처리해 주세요.")
+               + ". '취소·지연 대응' 또는 '배정·승인'의 확정 해제로 처리해 주세요.")
 
 # FR-02 상태별 집계 (표에 보이는 행으로 센다 → 아래 표와 숫자가 같다)
 cols = st.columns(3) + st.columns(3)        # 6칸 한 줄은 이름이 잘려 3칸 두 줄로

@@ -36,16 +36,8 @@ VARIANT_LABEL = {
 }
 ACTIONS = ("확인 완료", "보류", "취소")
 
-st.markdown(
-    """
-    <div style='background:#fff3cd;border:1px solid #ffc107;border-radius:6px;
-         padding:8px 16px;margin-bottom:12px;font-size:0.875rem;color:#856404;'>
-    ⚠️ <b>가상 데이터 기반 실험</b> — 요청 원문은 가상 요청에서 만든 예시 메모입니다.
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
-st.title("요청 카드 검토")
+if not globals().get("EMBEDDED"):
+    st.title("요청 카드 검토")
 st.caption("전화·상담 메모를 배정에 필요한 항목(요청 카드)으로 정리합니다. AI는 정리만 하고, **확인은 담당자가 합니다.** "
            "확인 완료된 카드만 배정 대상이 됩니다.")
 st.markdown(
@@ -273,7 +265,7 @@ with right:
         elif action != "확인 완료" and not reason.strip():
             st.error("보류·취소 사유를 입력해 주세요.")
         else:
-            # '확인 완료'면 배정 요청으로 바꿔 '하루 배정 비교' 계산에 넣는다. 바꿀 수 없으면 확인 완료를 막는다.
+            # '확인 완료'면 배정 요청으로 바꿔 '배정·승인' 계산에 넣는다. 바꿀 수 없으면 확인 완료를 막는다.
             card_id = case["case_id"] if case is not None else f"직접-{card_key[:6]}"
             req, conv_problems = (None, [])
             if action == "확인 완료":
@@ -309,9 +301,9 @@ with right:
             dates = _service_date_range()
             if dates and not (dates[0] <= req["service_date"] <= dates[1]):
                 st.warning(f"서비스일 {req['service_date']}은 가상 실험 기간({dates[0]}~{dates[1]}) 밖이라 "
-                           "'하루 배정 비교'에서 고를 수 없습니다.")
+                           "'배정·승인'에서 고를 수 없습니다.")
             else:
-                st.info(f"**{req['request_id']}** 요청이 배정 계산에 들어갔습니다. 왼쪽 메뉴 '**하루 배정 비교**'에서 "
+                st.info(f"**{req['request_id']}** 요청이 배정 계산에 들어갔습니다. 왼쪽 메뉴 '**배정·승인**'에서 "
                         f"날짜 **{req['service_date']}**를 고르면 이 요청을 넣어 다시 계산합니다.")
         hist = store.card_history(card_key)
         if len(hist) > 1:

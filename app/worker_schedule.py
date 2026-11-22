@@ -23,16 +23,8 @@ SERVICE_KO = {"hospital_escort": "병원동행", "household_support": "가사지
 
 store = Store()
 
-st.markdown(
-    """
-    <div style='background:#fff3cd;border:1px solid #ffc107;border-radius:6px;
-         padding:8px 16px;margin-bottom:12px;font-size:0.875rem;color:#856404;'>
-    ⚠️ <b>가상 데이터 기반 실험</b> — 인력·어르신은 모두 가상입니다.
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
-st.title("인력 일정 (읽기 전용)")
+if not globals().get("EMBEDDED"):
+    st.title("인력 일정 (읽기 전용)")
 st.caption("인력 한 명의 확정된 하루 일정을 봅니다. 확정되지 않은 제안은 보이지 않습니다. "
            "인력용 로그인·수락/완료 버튼은 후속 단계 기능이라 아직 없습니다(지금은 담당자 화면에서 미리 보기용).")
 
@@ -62,7 +54,7 @@ wid = c2.selectbox("인력", worker_ids, index=worker_ids.index(busy[0]) if busy
 
 jobs = sorted((c for c in store.confirmed(date) if c["worker_id"] == wid), key=lambda c: c["arrive_min"])
 if not jobs:
-    st.info(f"{date}에 {wid}의 확정 일정이 없습니다. '하루 배정 비교'에서 승인하면 여기에 보입니다.")
+    st.info(f"{date}에 {wid}의 확정 일정이 없습니다. '배정·승인'에서 승인하면 여기에 보입니다.")
     st.stop()
 
 from planner.baseline import _occupancy  # noqa: E402

@@ -37,15 +37,6 @@ SCENARIO_COLS = ("scenario", "escort_window", "add", "retrain", "breaks", "house
 
 store = Store()
 
-st.markdown(
-    """
-    <div style='background:#fff3cd;border:1px solid #ffc107;border-radius:6px;
-         padding:8px 16px;margin-bottom:12px;font-size:0.875rem;color:#856404;'>
-    ⚠️ <b>가상 데이터 기반 실험</b> — 결과는 가정 위에서 계산한 값입니다. 실제 기관 효과로 단정하지 않습니다.
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
 st.title("효과 검증 실험실")
 st.caption("같은 요청·같은 인력에서 배정 방식만 바꿨을 때의 차이를 여러 날·여러 시드로 확인합니다. "
            "결과와 함께 실험 가정을 저장해, 같은 조건으로 다시 돌릴 수 있게 합니다.")

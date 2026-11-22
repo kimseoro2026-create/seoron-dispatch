@@ -1,4 +1,4 @@
-"""서로ON 돌봄배정 AI — 하루 배정 비교 페이지 (M1). app/main.py 가 이 파일을 페이지로 띄운다.
+"""서로ON 돌봄배정 AI — 배정·승인 페이지. app/main.py 가 이 파일을 페이지로 띄운다.
 
 기능:
   - 날짜·방식(신청순·근거리·최적화) 선택
@@ -29,20 +29,16 @@ from store import Store
 # 운영 데이터 저장소: 확인된 요청 카드, 계산 실행 기록, 승인. 새로고침·다른 화면에서도 같은 값을 본다.
 _store = Store()
 
-# ── 상단 배너 ─────────────────────────────────────────────────────────────
-st.markdown(
-    """
-    <div style='background:#fff3cd;border:1px solid #ffc107;border-radius:6px;
-         padding:8px 16px;margin-bottom:12px;font-size:0.875rem;color:#856404;'>
-    ⚠️ <b>가상 데이터 기반 실험</b> — 실제 어르신·인력 정보를 사용하지 않습니다.
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
 
-st.title("돌봄배정 하루 비교")
-st.caption("같은 날, 같은 요청과 같은 인력으로 **배정 방식만 바꿔** 계산했습니다. "
-           "기존 방식(신청순·근거리)과 AI 최적화 중 어느 쪽이 더 많은 어르신을 제때 돌보는지 비교합니다.")
+st.title("배정·승인")
+st.caption("고른 날짜의 요청을 세 방식으로 배정해 비교하고, 담당자가 배정안을 승인합니다. "
+           "여러 날 평균 효과는 '효과 요약'에서 봅니다.")
+st.markdown(
+    "<div style='display:flex;gap:6px;flex-wrap:wrap;font-size:0.85rem;margin:2px 0 10px;'>"
+    "<span style='padding:2px 10px;border:1px solid rgba(128,128,128,.4);border-radius:6px;'>① 계산 — 세 방식 결과</span>"
+    "<span style='padding:2px 10px;border:1px solid rgba(128,128,128,.4);border-radius:6px;'>② 확인 — 일정·못 맡은 요청</span>"
+    "<span style='padding:2px 10px;border:1px solid rgba(128,128,128,.4);border-radius:6px;'>③ 승인 — 담당자 확정</span>"
+    "</div>", unsafe_allow_html=True)
 
 
 # ── 데이터 로딩 ───────────────────────────────────────────────────────────
@@ -241,18 +237,19 @@ with st.sidebar:
         transit_share = _share_opts[_share_label]
     src = _matrix_source(stamp)
     src_label = {"osrm": "OSRM 도로", "estimate": "직선거리 대략값", "kakao": "카카오 길찾기"}.get(src, src)
-    st.markdown("**데이터 출처**")
-    if transit_share > 0:
-        st.caption(f"인력 이동시간: 자차 인력은 **자동차 · {src_label}**, 대중교통 인력은 **대략값(보정 모형)** — "
-                   f"ODsay 표본 {_wmodel['n_pairs']}쌍으로 맞춘 식에 여유 {_wmodel['margin']:.0f}분을 더함. "
-                   f"검사 구간 평균 오차 {_wmodel['test_mae_min']:.0f}분. 승인 전 아래 '대중교통 구간 실제 확인'으로 다시 확인하세요.")
-    else:
-        st.caption(f"인력 이동시간: **자동차 · {src_label}** (출발 시각·교통 상황 반영 안 함)")
-    _es = _escort_status(date, json.dumps(_store.day_inputs(date), sort_keys=True, default=str), stamp)
-    st.caption(_escort_words(_es))
-    for _label, _text in _raw_sources().items():
-        st.caption(f"{_label}: **{_text}**")
-    st.caption("어르신·인력·요청은 모두 가상으로 만든 데이터입니다.")
+    _src_box = st.expander("데이터 출처", expanded=False)
+    with _src_box:
+        if transit_share > 0:
+            st.caption(f"인력 이동시간: 자차 인력은 **자동차 · {src_label}**, 대중교통 인력은 **대략값(보정 모형)** — "
+                       f"ODsay 표본 {_wmodel['n_pairs']}쌍으로 맞춘 식에 여유 {_wmodel['margin']:.0f}분을 더함. "
+                       f"검사 구간 평균 오차 {_wmodel['test_mae_min']:.0f}분. 승인 전 아래 '대중교통 구간 실제 확인'으로 다시 확인하세요.")
+        else:
+            st.caption(f"인력 이동시간: **자동차 · {src_label}** (출발 시각·교통 상황 반영 안 함)")
+        _es = _escort_status(date, json.dumps(_store.day_inputs(date), sort_keys=True, default=str), stamp)
+        st.caption(_escort_words(_es))
+        for _label, _text in _raw_sources().items():
+            st.caption(f"{_label}: **{_text}**")
+        st.caption("어르신·인력·요청은 모두 가상으로 만든 데이터입니다.")
 
     # 담당자가 '확인 완료'한 추가 요청: 요청 카드 검토(카드-) + 자료 불러오기(가져옴-). 앱 저장소에서 읽는다.
     _all_cards = _store.ready_requests()
@@ -352,7 +349,7 @@ if results:
             "계산 상태": STATUS_KO.get(d["meta"]["status"], d["meta"]["status"]),
         })
 
-    st.subheader(f"{date} 결과")
+    st.subheader(f"① {date} 계산 결과")
     if day_cards:
         st.info(f"담당자가 확인한 요청 **{len(day_cards)}건**을 넣어 계산했습니다. "
                 "번호가 '카드-'(요청 카드 검토) 또는 '가져옴-'(자료 불러오기)으로 시작하는 요청입니다. "
@@ -366,12 +363,13 @@ if results:
         if not d["usable"]:
             st.error(f"{a}: {STATUS_KO.get(d['meta']['status'], d['meta']['status'])} — 계산에서 해를 찾지 못했습니다. "
                      "'미배정 0건'이 아닙니다. 이 결과는 배정안으로 쓰지 않고, 이전 계획(확정 일정)은 그대로 유지됩니다.")
+    st.caption("제때 돌봄받은 어르신 수 (같은 분이 2건을 받아도 1명)")
     cols = st.columns(len(results))
     base = "신청순" if "신청순" in served_n else None
     for col, a in zip(cols, results):
         n, tot = served_n[a]
         delta = None if base is None or a == base else f"{n - served_n[base][0]:+d}명 (신청순 대비)"
-        col.metric(f"{a} · 제때 돌봄받은 어르신", f"{n}명", delta=delta,
+        col.metric(a, f"{n}명", delta=delta,
                    help=f"요청이 있던 어르신 {tot}명 중. 같은 분이 2건을 받아도 1명으로 셉니다.")
     if base and "AI 최적화" in served_n:
         diff = served_n["AI 최적화"][0] - served_n[base][0]
@@ -537,7 +535,7 @@ def _unassigned_rows(d: dict) -> list[dict]:
 
 tab_names = sorted(results.keys(), key=lambda k: k != "AI 최적화")  # AI 최적화 일정을 먼저 보여준다
 if tab_names:
-    st.subheader("인력별 하루 일정")
+    st.subheader("② 인력별 하루 일정과 못 맡은 요청")
     st.caption("막대 한 줄이 인력 한 명의 하루입니다. 막대에 마우스를 올리면 시각과 요청 번호가 보입니다.")
     tabs = st.tabs(tab_names)
     for tab, a in zip(tabs, tab_names):
@@ -590,113 +588,79 @@ if tab_names:
 # 엔진은 대중교통 인력의 이동을 대략값(보정 모형)으로 계산한다. 승인 전에 그 배정안이 실제로 지나는
 # 연결 구간만 ODsay 로 조회해 다시 검증하고, 늦어지는 인력의 일정만 같은 순서로 시각을 다시 맞춘다.
 if transit_share > 0 and results:
-    st.subheader("대중교통 구간 실제 확인")
-    st.caption("대중교통 인력의 이동은 대략값으로 계산했습니다. 버튼을 누르면 이 배정안이 실제로 지나는 연결 구간만 "
-               "ODsay 대중교통 길찾기로 조회해(이미 조회한 구간은 다시 부르지 않음) 규칙을 다시 확인합니다. "
-               "늦어지는 인력이 있으면 그 사람 일정만 순서는 그대로 두고 시각을 늦춰 맞추고, 시간창에 못 들어가는 요청은 따로 보여 줍니다.")
-    _chk_opts = [a for a in tab_names if results[a]["usable"] and not results[a]["rep"].violations]
-    if not _chk_opts:
-        st.info("확인할 수 있는 배정안이 없습니다.")
-    else:
-        c1, c2 = st.columns([2, 1])
-        _chk_algo = c1.selectbox("확인할 배정안", _chk_opts, key=f"chk_algo_{date}")
-        _ck = f"wchk|{date}|{_chk_algo}|{transit_share}|{results[_chk_algo]['run_id']}"
-        if c2.button("연결 구간 실제 조회", key=f"chk_btn_{date}", type="primary"):
-            import os
+    with st.expander("② 대중교통 구간 실제 확인 (승인 전 권장)", expanded=False):
+        st.caption("대중교통 인력의 이동은 대략값으로 계산했습니다. 버튼을 누르면 이 배정안이 실제로 지나는 연결 구간만 "
+                   "ODsay 대중교통 길찾기로 조회해(이미 조회한 구간은 다시 부르지 않음) 규칙을 다시 확인합니다. "
+                   "늦어지는 인력이 있으면 그 사람 일정만 순서는 그대로 두고 시각을 늦춰 맞추고, 시간창에 못 들어가는 요청은 따로 보여 줍니다.")
+        _chk_opts = [a for a in tab_names if results[a]["usable"] and not results[a]["rep"].violations]
+        if not _chk_opts:
+            st.info("확인할 수 있는 배정안이 없습니다.")
+        else:
+            c1, c2 = st.columns([2, 1])
+            _chk_algo = c1.selectbox("확인할 배정안", _chk_opts, key=f"chk_algo_{date}")
+            _ck = f"wchk|{date}|{_chk_algo}|{transit_share}|{results[_chk_algo]['run_id']}"
+            if c2.button("연결 구간 실제 조회", key=f"chk_btn_{date}", type="primary"):
+                import os
 
-            from dotenv import load_dotenv
+                from dotenv import load_dotenv
 
-            from adapters import worker_transit as _wt
-            load_dotenv(ROOT / ".env")
-            try:
-                from f0.apiclient import PlatformClient
-                _q, _lr, _wk = _wt.live_tools(ROOT / "data" / "raw", ROOT / "data" / "processed" / "nodes.csv",
-                                              os.environ.get("OSRM_FOOT_URL") or None, PlatformClient())
-                _d = results[_chk_algo]
-                with st.spinner("연결 구간을 조회하고 다시 확인하는 중…"):
-                    st.session_state[_ck] = _wt.confirm_plan(
-                        _d["inst"].as_instance(), _d["assignments"], query=_q, load_raw=_lr, walk_km=_wk,
-                        walk_kmh=float(_wmodel.get("walk_kmh", 4.0)))
-                    st.session_state[_ck]["foot_down"] = _wk.state.get("up") is False
-            except Exception as e:      # 조회 실패를 '확인됨'으로 바꾸지 않는다
-                st.error(f"실제 확인을 하지 못했습니다: {type(e).__name__}")
-        _res = st.session_state.get(_ck)
-        if _res:
-            first = {a["request_id"]: a for a in _res["first_plan"]}
-            last = {a["request_id"]: a for a in _res["plan"]}
-            r_last = _res["rounds"][-1]
-            if _res["confirmed"]:
-                st.success(f"모든 연결 구간({r_last['n_legs']}개)을 실제 값으로 확인했고 규칙을 지킵니다. "
-                           f"시각이 바뀐 요청 {len(_res['retimed'])}건, 빠진 요청 {len(_res['dropped'])}건.")
-            elif r_last["n_unchecked"]:
-                st.warning(f"연결 구간 {r_last['n_unchecked']}개를 조회하지 못했습니다(인증키·호출 한도·경로 없음). "
-                           "확인되지 않은 구간은 대략값 그대로이므로, 담당자가 직접 확인해 주세요.")
-            else:
-                st.warning("정해진 횟수 안에 모든 구간이 확인된 안을 만들지 못했습니다. 담당자가 직접 확인해 주세요.")
-            ch = []
-            for rid in _res["retimed"]:
-                if rid in first and rid in last:
-                    ch.append({"요청": rid, "인력": last[rid]["worker_id"], "원래 도착": _hhmm(first[rid]["arrive_min"]),
-                               "실제 값 기준 도착": _hhmm(last[rid]["arrive_min"]), "바뀜": "시각 늦춤"})
-            for rid in _res["dropped"]:
-                if rid in first:
-                    ch.append({"요청": rid, "인력": first[rid]["worker_id"], "원래 도착": _hhmm(first[rid]["arrive_min"]),
-                               "실제 값 기준 도착": "—", "바뀜": "시간창에 못 들어가 빠짐"})
-            if ch:
-                st.dataframe(pd.DataFrame(ch), width="stretch", hide_index=True)
+                from adapters import worker_transit as _wt
+                load_dotenv(ROOT / ".env")
+                try:
+                    from f0.apiclient import PlatformClient
+                    _q, _lr, _wk = _wt.live_tools(ROOT / "data" / "raw", ROOT / "data" / "processed" / "nodes.csv",
+                                                  os.environ.get("OSRM_FOOT_URL") or None, PlatformClient())
+                    _d = results[_chk_algo]
+                    with st.spinner("연결 구간을 조회하고 다시 확인하는 중…"):
+                        st.session_state[_ck] = _wt.confirm_plan(
+                            _d["inst"].as_instance(), _d["assignments"], query=_q, load_raw=_lr, walk_km=_wk,
+                            walk_kmh=float(_wmodel.get("walk_kmh", 4.0)))
+                        st.session_state[_ck]["foot_down"] = _wk.state.get("up") is False
+                except Exception as e:      # 조회 실패를 '확인됨'으로 바꾸지 않는다
+                    st.error(f"실제 확인을 하지 못했습니다: {type(e).__name__}")
+            _res = st.session_state.get(_ck)
+            if _res:
+                first = {a["request_id"]: a for a in _res["first_plan"]}
+                last = {a["request_id"]: a for a in _res["plan"]}
+                r_last = _res["rounds"][-1]
                 if _res["confirmed"]:
-                    st.caption("아래 '담당자 승인'에서 같은 배정안을 고르고 '실제 조회 반영안'을 선택하면 이 시각으로 승인합니다.")
+                    st.success(f"모든 연결 구간({r_last['n_legs']}개)을 실제 값으로 확인했고 규칙을 지킵니다. "
+                               f"시각이 바뀐 요청 {len(_res['retimed'])}건, 빠진 요청 {len(_res['dropped'])}건.")
+                elif r_last["n_unchecked"]:
+                    st.warning(f"연결 구간 {r_last['n_unchecked']}개를 조회하지 못했습니다(인증키·호출 한도·경로 없음). "
+                               "확인되지 않은 구간은 대략값 그대로이므로, 담당자가 직접 확인해 주세요.")
                 else:
-                    st.caption("모든 구간이 확인되지 않아 이 변경은 승인에 쓰지 않습니다. 담당자가 직접 확인해 주세요.")
-            st.dataframe(pd.DataFrame([{"회차": r["round"], "연결 구간": r["n_legs"], "새로 조회": r["called"],
-                                        "확인": r["n_checked"], "확인 실패": r["n_unchecked"],
-                                        "실제−대략값 평균(분)": r["mean_diff_min"], "최대(분)": r["max_diff_min"],
-                                        "실제 값으로 규칙": "지킴" if r["ok"] else "어긋남",
-                                        "늦어지는 요청": ", ".join(r["late_requests"])} for r in _res["rounds"]]),
-                         width="stretch", hide_index=True)
-            if _res.get("foot_down"):
-                st.caption("도보 경로 서버(OSRM 도보)가 꺼져 있어 도보 시간은 비교하지 못했습니다. "
-                           "대중교통 조회값만 썼고, 700m 이내라 대중교통 경로가 없는 구간은 '확인 실패'로 남습니다.")
-            st.caption("대중교통 시간은 출발 시각 기준이 없습니다(ODsay). 인력 보행 속도 시속 4km는 가정값입니다.")
-
-
-# ── 병원동행 대중교통 참고 시간(FR-49, AT-06·21·26) ─────────────────────────
-@st.cache_data(show_spinner=False)
-def _transit_rows(stamp: str) -> list[dict]:
-    from adapters import transit
-    from planner.data import load_travel
-    t = transit.load_cache(ROOT / "data" / "raw")
-    if t is None or t.empty:
-        return []
-    travel = load_travel(ROOT / "data" / "processed", set(t["from_id"]) | set(t["to_id"]), escort="car")
-    rows = []
-    for r in t.to_dict("records"):
-        r = {k: (None if isinstance(v, float) and pd.isna(v) else v) for k, v in r.items()}
-        car = travel.get((r["from_id"], r["to_id"]))
-        m, why = transit.display_minutes(r, car)
-        rows.append({"요청": r.get("request_id"), "병원까지 자동차(분)": round(car) if car else None,
-                     "대중교통(분)": round(r["duration_seconds"] / 60) if r.get("duration_seconds") else None,
-                     "화면에 쓸 시간(분)": round(m) if m else None, "설명": why,
-                     "조회 시각": str(r.get("fetched_at", ""))[:16].replace("T", " ")})
-    return rows
-
-
-with st.expander("병원동행: 대중교통으로 가면? (참고, ODsay 표본)"):
-    _tf = ROOT / "data" / "raw" / "transit_sample.csv"
-    _tr = _transit_rows(_data_stamp() + (str(_tf.stat().st_mtime) if _tf.exists() else ""))
-    if not _tr:
-        st.info("저장된 대중교통 조회가 없습니다. `python -m adapters.fetch transit` 로 표본을 받으면 여기에 보입니다.")
-    else:
-        st.dataframe(pd.DataFrame(_tr), width="stretch", hide_index=True)
-        st.caption("처음 받은 대중교통 표본(5건)입니다. 지금 배정 계산은 병원동행 집↔병원을 전체 구간 대중교통 조회값"
-                   "(escort_travel.csv)으로 계산하며, 이 표의 숫자는 배정에 직접 쓰지 않습니다. ODsay는 출발 시각을 받지 않아 "
-                   "'시간 기준 미지정'이고, 미래 서비스일의 확정 시간이 아닙니다. 대중교통 조회가 실패하면(가까워서 경로 없음 등) "
-                   "0분으로 두지 않고 자동차 시간으로 대체해 그렇게 적습니다.")
+                    st.warning("정해진 횟수 안에 모든 구간이 확인된 안을 만들지 못했습니다. 담당자가 직접 확인해 주세요.")
+                ch = []
+                for rid in _res["retimed"]:
+                    if rid in first and rid in last:
+                        ch.append({"요청": rid, "인력": last[rid]["worker_id"], "원래 도착": _hhmm(first[rid]["arrive_min"]),
+                                   "실제 값 기준 도착": _hhmm(last[rid]["arrive_min"]), "바뀜": "시각 늦춤"})
+                for rid in _res["dropped"]:
+                    if rid in first:
+                        ch.append({"요청": rid, "인력": first[rid]["worker_id"], "원래 도착": _hhmm(first[rid]["arrive_min"]),
+                                   "실제 값 기준 도착": "—", "바뀜": "시간창에 못 들어가 빠짐"})
+                if ch:
+                    st.dataframe(pd.DataFrame(ch), width="stretch", hide_index=True)
+                    if _res["confirmed"]:
+                        st.caption("아래 '담당자 승인'에서 같은 배정안을 고르고 '실제 조회 반영안'을 선택하면 이 시각으로 승인합니다.")
+                    else:
+                        st.caption("모든 구간이 확인되지 않아 이 변경은 승인에 쓰지 않습니다. 담당자가 직접 확인해 주세요.")
+                st.dataframe(pd.DataFrame([{"회차": r["round"], "연결 구간": r["n_legs"], "새로 조회": r["called"],
+                                            "확인": r["n_checked"], "확인 실패": r["n_unchecked"],
+                                            "실제−대략값 평균(분)": r["mean_diff_min"], "최대(분)": r["max_diff_min"],
+                                            "실제 값으로 규칙": "지킴" if r["ok"] else "어긋남",
+                                            "늦어지는 요청": ", ".join(r["late_requests"])} for r in _res["rounds"]]),
+                             width="stretch", hide_index=True)
+                if _res.get("foot_down"):
+                    st.caption("도보 경로 서버(OSRM 도보)가 꺼져 있어 도보 시간은 비교하지 못했습니다. "
+                               "대중교통 조회값만 썼고, 700m 이내라 대중교통 경로가 없는 구간은 '확인 실패'로 남습니다.")
+                st.caption("대중교통 시간은 출발 시각 기준이 없습니다(ODsay). 인력 보행 속도 시속 4km는 가정값입니다.")
 
 
 # ── 담당자 승인 ───────────────────────────────────────────────────────────
 st.divider()
-st.subheader("담당자 승인")
+st.subheader("③ 담당자 승인")
 
 st.caption(
     "AI는 배정 후보와 이유만 제시합니다. 확정은 담당자가 합니다. "
@@ -950,187 +914,35 @@ with st.expander("여러 날 한꺼번에 계산하기 (기간 반복 실행)"):
         st.dataframe(pd.DataFrame(prow), hide_index=True, width="stretch")
 
 
-# ── 30일 실험 결과 ────────────────────────────────────────────────────────
-st.divider()
-st.subheader("30일 동안 비교하면")
-st.caption("하루 결과는 날마다 다릅니다. 30일을 여러 번 반복한 평균으로 방식을 비교합니다. "
-           "'인력 바쁨'은 인력이 쓸 수 있는 시간 중 요청이 차지하는 비율(부하율)입니다.")
-BUSY_KO = {0.6: "여유 (0.6)", 0.9: "바쁨 (0.9)", 1.1: "매우 바쁨 (1.1)"}
-
-def _latest_by_name(pattern: str) -> Path | None:
-    """파일 이름의 시각(…-YYYYMMDD-HHMMSS.csv)으로 가장 최근 실험 파일을 고른다.
-
-    파일 수정 시각(mtime)으로 고르면 안 된다. 배포 서버는 저장소를 내려받을 때 모든 파일의
-    수정 시각이 같아져, 예전 실험 파일이 '최신'으로 뽑힌다(2026-11-11 배포에서 확인).
-    """
-    files = sorted((ROOT / "data" / "experiments").glob(pattern), key=lambda p: p.name)
-    return files[-1] if files else None
-
-
+# ── 병원동행 대중교통 참고 시간(FR-49, AT-06·21·26) ─────────────────────────
 @st.cache_data(show_spinner=False)
-def _load_experiment_summary(path_str: str) -> pd.DataFrame:  # path_str 이 캐시 키
-    return pd.read_csv(path_str)
+def _transit_rows(stamp: str) -> list[dict]:
+    from adapters import transit
+    from planner.data import load_travel
+    t = transit.load_cache(ROOT / "data" / "raw")
+    if t is None or t.empty:
+        return []
+    travel = load_travel(ROOT / "data" / "processed", set(t["from_id"]) | set(t["to_id"]), escort="car")
+    rows = []
+    for r in t.to_dict("records"):
+        r = {k: (None if isinstance(v, float) and pd.isna(v) else v) for k, v in r.items()}
+        car = travel.get((r["from_id"], r["to_id"]))
+        m, why = transit.display_minutes(r, car)
+        rows.append({"요청": r.get("request_id"), "병원까지 자동차(분)": round(car) if car else None,
+                     "대중교통(분)": round(r["duration_seconds"] / 60) if r.get("duration_seconds") else None,
+                     "화면에 쓸 시간(분)": round(m) if m else None, "설명": why,
+                     "조회 시각": str(r.get("fetched_at", ""))[:16].replace("T", " ")})
+    return rows
 
-@st.cache_data(show_spinner=False)
-def _load_real_summary(paths: tuple[str, ...]) -> pd.DataFrame:  # paths 가 캐시 키
-    from simulator.real_summary import summarize_real
-    return summarize_real([Path(p) for p in paths])
 
-
-# 실제 조건(인력 대중교통·근무 규정 안 휴게) 실험이 있으면 그것을 보여준다. 없으면 예전 summary-full(자동차 가정).
-_real_files = {}
-for _k in ("base", "brk2"):
-    for _r in ("0.6", "0.9", "1.1"):
-        if (_f := _latest_by_name(f"lab-m2-real_{_k}_r{_r}-*[0-9].csv")) is not None:
-            _real_files[(_k, _r)] = _f
-summ = None
-if _real_files:
-    _brk = st.radio("휴게", ["모두 12시(지금)", "12·13시 나눔"], horizontal=True, key="real30_break",
-                    help="근무 규정(휴게 12~14시 중 1시간) 안의 두 가지 운영입니다. 유급시간은 같습니다.")
-    _key = "base" if _brk.startswith("모두") else "brk2"
-    _paths = tuple(str(f) for (k, _), f in sorted(_real_files.items()) if k == _key)
-    if _paths:
-        summ = _load_real_summary(_paths)
-        st.caption("실제 조건: 인력 모두 대중교통(보정 모형 estimate), 병원동행 대중교통, 픽업창은 대중교통 시간 기준, "
-                   f"휴게 {_brk} · 30일 × 시드 10개 하루 평균 · 출처 파일: " + ", ".join(Path(p).name for p in _paths))
-if summ is None:
-    _summ_file = _latest_by_name("summary-full-*.csv")
-    summ = _load_experiment_summary(str(_summ_file)) if _summ_file else None
-    if summ is not None:
-        st.caption(f"예전 가정(인력·병원동행 모두 자동차) · 각 막대는 하루 평균(90일·회)입니다 · 출처 파일: {_summ_file.name}")
-if summ is None:
-    st.info("아직 실험 결과가 없습니다. scripts/run_simulator_full.bat 을 실행하세요.")
-else:
-
-    algo_kr = {"nearest": "근거리", "request_order": "신청순", "optimize": "AI 최적화"}
-    summ = summ.copy()
-    summ["방식"] = summ["algorithm"].map(algo_kr).fillna(summ["algorithm"])
-    summ["인력 바쁨"] = summ["target_rho"].map(lambda v: BUSY_KO.get(round(float(v), 1), f"{v}"))
-    summ["제때 돌봄받은 어르신(명/일)"] = summ["고유인원_평균"].round(1)
-    summ["요청 중 배정 비율"] = (summ["적기배정률_평균"] * 100).round(1).astype(str) + "%"
-    summ["인력 이동(분/일)"] = summ["총이동_평균"].round(0).astype(int)
-    summ["인력이 일한 비율"] = (summ["활용률_평균"] * 100).round(1).astype(str) + "%"
-    summ["위반"] = summ["위반_합계"].astype(int)
-
-    # 한눈에: 바쁨별 제때 돌봄받은 어르신(방식별 막대)
-    import altair as alt
-    order = [m for m in ["신청순", "근거리", "AI 최적화"] if m in set(summ["방식"])]
-    colors = ["#c3c2b7", "#86b6ef", "#2a78d6"] if not DARK else ["#5f5e58", "#5598e7", "#3987e5"]
-    chart = alt.Chart(summ).mark_bar(cornerRadiusEnd=4).encode(
-        y=alt.Y("방식:N", sort=order, title=None),
-        x=alt.X("제때 돌봄받은 어르신(명/일):Q"),
-        color=alt.Color("방식:N", scale=alt.Scale(domain=order, range=colors[-len(order):]), legend=None),
-        row=alt.Row("인력 바쁨:N", sort=list(BUSY_KO.values()), title=None,
-                    header=alt.Header(labelAngle=0, labelAlign="left")),
-        tooltip=["인력 바쁨", "방식", "제때 돌봄받은 어르신(명/일)", "인력 이동(분/일)"],
-    ).properties(height=70)
-    st.altair_chart(chart)
-
-    show = summ[["인력 바쁨", "방식", "제때 돌봄받은 어르신(명/일)", "요청 중 배정 비율",
-                 "인력 이동(분/일)", "인력이 일한 비율", "위반"]]
-    with st.expander("표로 보기"):
-        st.dataframe(show.set_index(["인력 바쁨", "방식"]), width="stretch")
-
-    with st.expander("해석 안내"):
-        st.markdown("""
-- **제때 돌봄받은 어르신**: 배정받은 서로 다른 어르신 수입니다(같은 분이 2건이면 1명).
-- **요청 중 배정 비율**: 배정 건수 ÷ 전체 요청 건수입니다.
-- **위반 ≠ 0**: 근무·휴게·자격·병원 예약 규칙을 어겼다는 뜻이며, 그 배정안은 쓸 수 없습니다.
-- **이동시간 출처**: 왼쪽 메뉴에 표시된 값입니다.
-- **한계**: 어르신·요청은 가상입니다. 휴게가 모두 12시이면 못 맡은 요청의 대부분이 점심 휴게와 겹쳐서 생깁니다.
-  위의 '12·13시 나눔'을 눌러 비교해 보세요('부족 자원·비용 리포트' 페이지 참고).
-        """)
-
-    viol_total = int(summ["위반"].sum())
-    if viol_total > 0:
-        st.warning(f"⚠️ 위반 합계 {viol_total}건. 해당 방식 결과는 배정안으로 사용할 수 없습니다.")
+with st.expander("병원동행: 대중교통으로 가면? (참고, ODsay 표본)"):
+    _tf = ROOT / "data" / "raw" / "transit_sample.csv"
+    _tr = _transit_rows(_data_stamp() + (str(_tf.stat().st_mtime) if _tf.exists() else ""))
+    if not _tr:
+        st.info("저장된 대중교통 조회가 없습니다. `python -m adapters.fetch transit` 로 표본을 받으면 여기에 보입니다.")
     else:
-        st.success("모든 방식에서 위반 0건 — 하드 제약을 지켰습니다.")
-
-
-# ── 취소·지연 대응 (30일 재생 실험) ───────────────────────────────────────
-st.divider()
-st.subheader("취소·지연이 생겼을 때 (30일 재생 실험)")
-
-REPLAY_KR = {"request_order_replay": "신청순 + 재배정", "nearest_replay": "근거리 + 재배정"}
-
-
-def _latest_replay_file() -> Path | None:
-    return _latest_by_name("30day-*.csv")
-
-
-@st.cache_data(show_spinner=False)
-def _load_replay(path_str: str, _mtime: float) -> pd.DataFrame:  # _mtime 은 캐시 키
-    return pd.read_csv(path_str)
-
-
-rp = _latest_replay_file()
-raw = _load_replay(str(rp), rp.stat().st_mtime) if rp else None
-raw = raw[raw["algorithm"].isin(REPLAY_KR)] if raw is not None else None
-
-if raw is None or raw.empty:
-    st.info("아직 취소·지연 재생 실험 결과가 없습니다. python -m tools.run_replay30 을 실행하세요.")
-else:
-    from simulator.experiment import summarize
-
-    rs = summarize(raw).copy()
-    num = raw.copy()
-    for c in ("delay_late_max", "delay_moved"):
-        if c in num.columns:
-            num[c] = pd.to_numeric(num[c], errors="coerce")
-    gmax = num.groupby(["target_rho", "algorithm"])
-
-    rs["방식"] = rs["algorithm"].map(REPLAY_KR)
-    rs["인력 바쁨"] = rs["target_rho"].map(lambda v: BUSY_KO.get(round(float(v), 1), f"{v}"))
-    rs["적기 배정률"] = (rs["적기배정률_평균"] * 100).round(1).astype(str) + "% ± " + \
-                       (rs["적기배정률_표준편차"] * 100).round(1).astype(str) + "%p"
-    cols_map = {
-        "배정있던취소_평균": "취소(배정 있던 건)",
-        "재배정성공_평균": "빈자리 다시 채움",
-        "낭비이동_평균": "헛걸음 이동(분)",
-        "지연_평균": "지연 통보",
-        "지연지킴_평균": "지연 후에도 지킴",
-        "지연상실_평균": "지연으로 놓침",
-        "다른인력이동_평균": "다른 인력이 맡음",
-        "지연폭_평균": "평균 늦어진 시간(분)",
-    }
-    shown = ["인력 바쁨", "방식", "적기 배정률"]
-    for src, label in cols_map.items():
-        if src in rs.columns:
-            rs[label] = rs[src]
-            shown.append(label)
-    if "delay_late_max" in num.columns:
-        mx = gmax["delay_late_max"].max().rename("가장 늦어진 시간(분)").reset_index()
-        rs = rs.merge(mx, on=["target_rho", "algorithm"], how="left")
-        shown.append("가장 늦어진 시간(분)")
-    rs["위반"] = rs["위반_합계"].astype(int)
-    shown.append("위반")
-
-    st.dataframe(rs[shown].set_index(["인력 바쁨", "방식"]), width="stretch")
-    n_obs = int(rs["관측수"].iloc[0]) if "관측수" in rs.columns else len(raw)
-    _esc = {"transit": "대중교통", "car": "자동차"}
-    if "escort_mode" in raw.columns:
-        _m = raw["escort_mode"].dropna().unique()
-        escort_txt = "병원동행 집↔병원 이동: " + ", ".join(_esc.get(str(m), str(m)) for m in _m)
-    else:
-        escort_txt = "병원동행 집↔병원 이동: 자동차(대중교통 반영 전 실행)"
-    st.caption(
-        f"하루 평균값입니다(가장 늦어진 시간만 전체 기간 최댓값). 관측 {n_obs}일·방식, "
-        f"{escort_txt}, 출처 파일: {rp.name}"
-    )
-    if "다른인력이동_평균" not in rs.columns:
-        st.caption("이 실험 파일에는 '다른 인력이 맡음' 열이 없습니다(이전 버전 실험).")
-
-    with st.expander("해석 안내"):
-        st.markdown("""
-- **재생 실험**: 아침에 짠 배정을 하루 동안 실제처럼 돌리면서, 취소·지연 통보가 **온 시각에만** 반영합니다. 미래의 취소를 미리 알지 않습니다.
-- **빈자리 다시 채움**: 취소로 빈 시간에 다른 미배정 요청을 넣은 건수입니다.
-- **헛걸음 이동**: 인력이 이미 출발한 뒤 취소 통보가 와서 쓸모없이 움직인 시간입니다.
-- **지연 후에도 지킴**: 시작이 늦어진 요청을 (원래 인력이든 다른 인력이든) 그날 안에 지킨 건수입니다. '다른 인력이 맡음'이 여기에 포함됩니다.
-- **지연으로 놓침**: 늦어진 뒤 누구도 맡을 수 없게 된 건수입니다.
-- **늦어진 시간**: 지킨 지연 건만 셉니다. 원래 시작 시각보다 얼마나 늦게 시작했는지입니다.
-- **주의**: 위 '30일 실험 결과' 표는 취소·지연을 반영하지 않아, 취소된 요청도 배정된 것으로 셉니다. 두 표의 적기 배정률을 직접 비교하면 안 되고, 이 표 안에서 방식끼리 비교해야 합니다.
-        """)
-
-    if int(rs["위반"].sum()) > 0:
-        st.warning("⚠️ 재생 실험에서 위반이 있습니다. 해당 방식 결과는 배정안으로 사용할 수 없습니다.")
+        st.dataframe(pd.DataFrame(_tr), width="stretch", hide_index=True)
+        st.caption("처음 받은 대중교통 표본(5건)입니다. 지금 배정 계산은 병원동행 집↔병원을 전체 구간 대중교통 조회값"
+                   "(escort_travel.csv)으로 계산하며, 이 표의 숫자는 배정에 직접 쓰지 않습니다. ODsay는 출발 시각을 받지 않아 "
+                   "'시간 기준 미지정'이고, 미래 서비스일의 확정 시간이 아닙니다. 대중교통 조회가 실패하면(가까워서 경로 없음 등) "
+                   "0분으로 두지 않고 자동차 시간으로 대체해 그렇게 적습니다.")

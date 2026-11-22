@@ -24,15 +24,6 @@ from tools.shortage_report import ALGO_KO, CERT, NA, REASON, SERVICE, build, lat
 EXP = Path(os.environ.get("SEORON_EXP_DIR") or ROOT / "data" / "experiments")  # 테스트용 덮어쓰기
 DATA = ROOT / "data" / "processed"
 
-st.markdown(
-    """
-    <div style='background:#fff3cd;border:1px solid #ffc107;border-radius:6px;
-         padding:8px 16px;margin-bottom:12px;font-size:0.875rem;color:#856404;'>
-    ⚠️ <b>가상 데이터 기반 실험</b> — 합성 데이터 시뮬레이션으로 계산한 추정입니다. 실제 기관의 효과가 아닙니다.
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
 st.title("부족 자원·비용 리포트")
 st.caption("같은 날·같은 요청에서 **점심 휴게 시각과 인력 수만 바꿔** 다시 배정했습니다. "
            "인력을 늘리기 전에 무엇을 바꾸면 더 많은 어르신을 제때 돌볼 수 있는지, 비용은 얼마인지 봅니다.")

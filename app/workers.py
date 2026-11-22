@@ -29,16 +29,8 @@ TRANSPORT = ["자동차", "대중교통", "도보"]
 
 store = Store()
 
-st.markdown(
-    """
-    <div style='background:#fff3cd;border:1px solid #ffc107;border-radius:6px;
-         padding:8px 16px;margin-bottom:12px;font-size:0.875rem;color:#856404;'>
-    ⚠️ <b>가상 데이터 기반 실험</b> — 인력은 모두 가상입니다.
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
-st.title("인력·근무")
+if not globals().get("EMBEDDED"):
+    st.title("인력·근무")
 st.caption("인력이 맡을 수 있는 서비스, 자격 유효기간, 근무·휴게 시간을 관리합니다. 바꾼 값은 다음 계산부터 쓰입니다. "
            "이미 확정된 일정과 맞지 않게 되면 아래에 알려 드리고, 확정 일정은 자동으로 바꾸지 않습니다.")
 
@@ -82,7 +74,7 @@ def _show_conflicts(dates: list[str]) -> None:
     bad = confirmed_conflicts(store, DATA, dates)
     if bad:
         st.warning(f"바뀐 조건과 맞지 않는 확정 일정이 {len(bad)}건 있습니다. 자동으로 바꾸지 않았습니다. "
-                   "'취소·지연 대응' 또는 '하루 배정 비교'의 확정 해제로 처리해 주세요.")
+                   "'취소·지연 대응' 또는 '배정·승인'의 확정 해제로 처리해 주세요.")
         st.dataframe(pd.DataFrame([{"날짜": b["service_date"], "요청": b["request_id"], "인력": b["worker_id"],
                                     "내용": b["message"]} for b in bad]), hide_index=True, width="stretch")
     else:

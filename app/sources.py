@@ -20,15 +20,6 @@ from adapters.status import adapter_states
 STATE_KO = {"verified": "✅ 확인됨", "configured": "⚙️ 설정만 됨", "mock": "🧪 모의 데이터",
             "degraded": "⚠️ 대체값 사용", "disabled": "⏸ 사용 안 함"}
 
-st.markdown(
-    """
-    <div style='background:#fff3cd;border:1px solid #ffc107;border-radius:6px;
-         padding:8px 16px;margin-bottom:12px;font-size:0.875rem;color:#856404;'>
-    ⚠️ <b>가상 데이터 기반 실험</b> — 어르신·인력·요청은 모두 가상입니다.
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
 st.title("데이터 연결·출처")
 st.caption("이 앱이 쓰는 외부 자원이 지금 어떤 상태인지 보여줍니다. 화면을 열 때 외부로 호출하지 않고, "
            "이 앱에 들어 있는 데이터와 설정으로 판단합니다. 인증키 값은 보여주지 않습니다(설정됨/없음만).")

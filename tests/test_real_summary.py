@@ -19,3 +19,38 @@ def test_summary_means_and_counts(tmp_path):
     assert s.loc[(0.9, "nearest"), "관측수"] == 4
     assert s.loc[(0.6, "optimize"), "위반_합계"] == 4
     assert {"적기배정률_평균", "총이동_평균", "활용률_평균"} <= set(s.columns)
+
+
+def _day(algo, uniq, seed=42, date="2026-11-02", esc=(1, 10), travel=100):
+    return dict(algorithm=algo, service_date=date, seed=seed, target_rho=0.9, unique_beneficiaries=uniq,
+                violations=0, assigned_escort=esc[0], requests_escort=esc[1], travel_minutes=travel)
+
+
+def test_effect_view_pairs_now_against_chosen_ai():
+    from simulator.real_summary import effect_view
+    base = pd.DataFrame([_day("request_order", 20), _day("nearest", 22), _day("optimize", 23),
+                         _day("request_order", 30, seed=43), _day("nearest", 31, seed=43), _day("optimize", 31, seed=43)])
+    brk = pd.DataFrame([_day("request_order", 21), _day("nearest", 24), _day("optimize", 26, esc=(2, 10)),
+                        _day("request_order", 30, seed=43), _day("nearest", 33, seed=43), _day("optimize", 32, seed=43)])
+    v = effect_view(base, brk)
+    assert v["now"] == 25.0
+    assert v["gain"] == 4.0                       # (26-20 + 32-30) / 2
+    assert v["vs_nearest"] == 0.5 and v["vs_nearest_win"] == 1 and v["vs_nearest_lose"] == 1
+    assert v["n_pairs"] == 2 and v["violations"] == 0 and v["n_runs"] == 12
+    assert v["escort_assigned"] == 1.5
+
+
+def test_effect_view_same_break_is_ai_vs_request_order():
+    from simulator.real_summary import effect_view
+    base = pd.DataFrame([_day("request_order", 20), _day("nearest", 22), _day("optimize", 23)])
+    v = effect_view(base, base)
+    assert v["gain"] == 3.0 and v["n_runs"] == 3
+
+
+def test_latest_real_files_picks_newest_by_name(tmp_path):
+    from simulator.real_summary import latest_real_files
+    for n in ("lab-m2-real_base_r0.9-20261122-100000.csv", "lab-m2-real_base_r0.9-20261122-120000.csv",
+              "lab-m2-real_base_r0.9-20261122-120000-assumptions.json"):
+        (tmp_path / n).write_text("x")
+    got = latest_real_files(tmp_path)
+    assert got[("base", "0.9")].name == "lab-m2-real_base_r0.9-20261122-120000.csv"
