@@ -192,6 +192,71 @@ def worker_scenarios() -> list[str]:
     return L
 
 
+REAL = {"base": "휴게 모두 12시", "brk2": "휴게 12·13시 나눔"}
+
+
+def real_conditions() -> list[str]:
+    """실제 조건(인력 모두 대중교통, 픽업창 대중교통 시간, 근무 규정 안 휴게) 방식 비교."""
+    L = ["\n## 6. 실제 조건 — 인력 모두 대중교통, 픽업창 대중교통 시간, 근무 규정 안 휴게\n",
+         "- 병원동행 집↔병원 대중교통(ODsay), 인력 이동 모두 대중교통(보정 모형 estimate), 병원동행 픽업창은 대중교통 시간에 맞춤.",
+         "- 요청은 자동차 기준 ρ로 골라 4절 '수요 고정'·5절과 같다. 근무 규정(2026-11-22 확인): 휴게 12~14시 중 1시간, 9시 출근.",
+         "- '휴게 12·13시 나눔'은 인력 ID 순서로 12시·13시를 번갈아 둔 운영 가정이다(유급시간 같음).\n"]
+    have = {(k, r): d for k in REAL for r in ("0.6", "0.9", "1.1")
+            if (d := load(f"real_{k}_r{r}")) is not None}
+    if not have:
+        return L + ["(결과 없음 — `python -m tools.run_m2_experiments real_base_r0.9 real_brk2_r0.9`)\n"]
+    allm = pd.concat(have.values())
+    L.append("- 파일: " + ", ".join(f"`{d['_file'].iloc[0]}`" for d in have.values()))
+    rules = sorted(set(allm["pickup_rule"].astype(str))) if "pickup_rule" in allm else ["(열 없음)"]
+    L.append(f"- 30일 × 시드 10개, AI 10초 · 하드 제약 위반 합계 **{int(allm['violations'].sum())}** · "
+             f"실패 **{int(failed(allm).sum())}** · 픽업창 규칙 {rules} · "
+             f"AI 계산 상태: {allm[allm['algorithm']=='optimize']['status'].value_counts().to_dict()}\n")
+    L.append("| 부하율 | 휴게 | 요청/일 | 방식 | 고유 인원/일 (시드 평균, 최소~최대) | 적기율 | 동행 배정/요청 | 이동(분/일) |")
+    L.append("|---|---|---|---|---|---|---|---|")
+    for r in ("0.6", "0.9", "1.1"):
+        for k in REAL:
+            d = have.get((k, r))
+            if d is None:
+                continue
+            ps = per_seed(d)
+            for algo in ("request_order", "nearest", "optimize"):
+                x, s = d[d["algorithm"] == algo], ps[ps["algorithm"] == algo]
+                L.append(f"| {r} | {REAL[k]} | {x['requests'].mean():.1f} | {ALGO[algo]} | "
+                         f"{s['uniq'].mean():.1f} ({s['uniq'].min():.1f}~{s['uniq'].max():.1f}) | "
+                         f"{x['on_time_rate'].mean()*100:.1f}% | "
+                         f"{x['assigned_escort'].mean():.1f} / {x['requests_escort'].mean():.1f} | "
+                         f"{x['travel_minutes'].mean():.0f} |")
+    L.append("\n### 같은 날·같은 시드끼리 방식 비교 (고유 인원 차이, 명/일)\n")
+    L.append("| 부하율 | 휴게 | 비교 | 평균 차이 | 시드별 평균 최소~최대 | 날짜별 이김 / 짐 / 같음 |")
+    L.append("|---|---|---|---|---|---|")
+    for r in ("0.6", "0.9", "1.1"):
+        for k in REAL:
+            d = have.get((k, r))
+            if d is None:
+                continue
+            for a, b in (("nearest", "request_order"), ("optimize", "request_order"), ("optimize", "nearest")):
+                q = paired(d, a, b)
+                L.append(f"| {r} | {REAL[k]} | {ALGO[a]} − {ALGO[b]} | {q['mean']:+.2f} | "
+                         f"{q['seed_min']:+.2f}~{q['seed_max']:+.2f} | {q['win']} / {q['lose']} / {q['tie']} (n={q['n']}) |")
+    L.append("\n### 휴게 12·13시 나눔 − 모두 12시 (같은 날·같은 시드 평균, 고유 인원 명/일)\n")
+    L.append("| 부하율 | 신청순 | 근거리 | AI 최적화 |")
+    L.append("|---|---|---|---|")
+    for r in ("0.6", "0.9", "1.1"):
+        b0, b2 = have.get(("base", r)), have.get(("brk2", r))
+        if b0 is None or b2 is None:
+            continue
+        both = pd.concat([b0.assign(_k="base"), b2.assign(_k="brk2")])
+
+        def diff(algo: str) -> float:
+            x = both[both["algorithm"] == algo].pivot_table(index=["service_date", "seed"], columns="_k",
+                                                            values="unique_beneficiaries")
+            return (x["brk2"] - x["base"]).mean()
+
+        L.append(f"| {r} | {diff('request_order'):+.2f} | {diff('nearest'):+.2f} | {diff('optimize'):+.2f} |")
+    L.append("")
+    return L
+
+
 def main() -> None:
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -280,6 +345,7 @@ def main() -> None:
 
     L += escort_scenarios()
     L += worker_scenarios()
+    L += real_conditions()
     OUT.write_text("\n".join(L), encoding="utf-8")
     print(f"썼습니다: {OUT}")
 

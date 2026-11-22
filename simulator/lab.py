@@ -38,13 +38,22 @@ class LabConfig:
     escort_mode: str | None = None        # 병원동행 이동 가정 transit / car. None = config 기본값
     select_escort: str | None = None      # 요청 고르기용 이동 가정. None = escort_mode 와 같음
     transit_share: float | None = None    # 대중교통으로 다니는 인력 비율(0~1). None = config 기본값(1, 대중교통)
+    break_starts: list[int] = field(default_factory=list)  # 휴게 시작(분)을 인력 ID 순으로 돌아가며. 빈 목록 = 자료 그대로
+
+
+def _is_default(cfg: LabConfig) -> bool:
+    return (cfg.travel_factor == 1.0 and cfg.stay_factor == 1.0 and cfg.cancel_rate is None
+            and not cfg.break_starts)
 
 
 def apply_assumptions(instance: dict, cfg: LabConfig, seed: int) -> dict:
     """하루 입력에 실험 가정을 적용한다. 기본값이면 같은 객체를 그대로 돌려준다."""
-    if cfg.travel_factor == 1.0 and cfg.stay_factor == 1.0 and cfg.cancel_rate is None:
+    if _is_default(cfg):
         return instance
     inst = copy.deepcopy(instance)
+    if cfg.break_starts:
+        from simulator.experiment import stagger_breaks
+        inst = stagger_breaks(inst, cfg.break_starts)
     if cfg.travel_factor != 1.0:
         tr = inst["travel"]
         if isinstance(tr, dict):
@@ -107,8 +116,7 @@ def run_lab(cfg: LabConfig, data_dir: str | Path, *, out_dir: str | Path, store=
     dates = service_dates(d)[: max(1, int(cfg.n_days))]
     raw = run_experiment(d, algorithms=cfg.algorithms, load_factors=cfg.rhos, seeds=cfg.seeds, dates=dates,
                          time_limit_sec=cfg.time_limit_sec, progress=progress,
-                         transform=None if (cfg.travel_factor == 1.0 and cfg.stay_factor == 1.0
-                                            and cfg.cancel_rate is None) else _Transform(cfg),
+                         transform=None if _is_default(cfg) else _Transform(cfg),
                          escort=mode, select_escort=sel_mode, transit_share=share)
     pickup_rule = "travel_aligned" if (mode == "transit" and align_pickup_default()) else "f0_car"
     per_seed, summ = seed_summary(raw)
