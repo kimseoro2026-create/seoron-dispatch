@@ -953,7 +953,7 @@ with st.expander("여러 날 한꺼번에 계산하기 (기간 반복 실행)"):
 # ── 30일 실험 결과 ────────────────────────────────────────────────────────
 st.divider()
 st.subheader("30일 동안 비교하면")
-st.caption("하루 결과는 날마다 다릅니다. 30일 × 3회 반복한 평균으로 방식을 비교합니다. "
+st.caption("하루 결과는 날마다 다릅니다. 30일을 여러 번 반복한 평균으로 방식을 비교합니다. "
            "'인력 바쁨'은 인력이 쓸 수 있는 시간 중 요청이 차지하는 비율(부하율)입니다.")
 BUSY_KO = {0.6: "여유 (0.6)", 0.9: "바쁨 (0.9)", 1.1: "매우 바쁨 (1.1)"}
 
@@ -971,12 +971,36 @@ def _latest_by_name(pattern: str) -> Path | None:
 def _load_experiment_summary(path_str: str) -> pd.DataFrame:  # path_str 이 캐시 키
     return pd.read_csv(path_str)
 
-_summ_file = _latest_by_name("summary-full-*.csv")
-summ = _load_experiment_summary(str(_summ_file)) if _summ_file else None
+@st.cache_data(show_spinner=False)
+def _load_real_summary(paths: tuple[str, ...]) -> pd.DataFrame:  # paths 가 캐시 키
+    from simulator.real_summary import summarize_real
+    return summarize_real([Path(p) for p in paths])
+
+
+# 실제 조건(인력 대중교통·근무 규정 안 휴게) 실험이 있으면 그것을 보여준다. 없으면 예전 summary-full(자동차 가정).
+_real_files = {}
+for _k in ("base", "brk2"):
+    for _r in ("0.6", "0.9", "1.1"):
+        if (_f := _latest_by_name(f"lab-m2-real_{_k}_r{_r}-*[0-9].csv")) is not None:
+            _real_files[(_k, _r)] = _f
+summ = None
+if _real_files:
+    _brk = st.radio("휴게", ["모두 12시(지금)", "12·13시 나눔"], horizontal=True, key="real30_break",
+                    help="근무 규정(휴게 12~14시 중 1시간) 안의 두 가지 운영입니다. 유급시간은 같습니다.")
+    _key = "base" if _brk.startswith("모두") else "brk2"
+    _paths = tuple(str(f) for (k, _), f in sorted(_real_files.items()) if k == _key)
+    if _paths:
+        summ = _load_real_summary(_paths)
+        st.caption("실제 조건: 인력 모두 대중교통(보정 모형 estimate), 병원동행 대중교통, 픽업창은 대중교통 시간 기준, "
+                   f"휴게 {_brk} · 30일 × 시드 10개 하루 평균 · 출처 파일: " + ", ".join(Path(p).name for p in _paths))
+if summ is None:
+    _summ_file = _latest_by_name("summary-full-*.csv")
+    summ = _load_experiment_summary(str(_summ_file)) if _summ_file else None
+    if summ is not None:
+        st.caption(f"예전 가정(인력·병원동행 모두 자동차) · 각 막대는 하루 평균(90일·회)입니다 · 출처 파일: {_summ_file.name}")
 if summ is None:
     st.info("아직 실험 결과가 없습니다. scripts/run_simulator_full.bat 을 실행하세요.")
 else:
-    st.caption(f"각 막대는 하루 평균(90일·회)입니다 · 출처 파일: {_summ_file.name}")
 
     algo_kr = {"nearest": "근거리", "request_order": "신청순", "optimize": "AI 최적화"}
     summ = summ.copy()
@@ -1013,8 +1037,8 @@ else:
 - **요청 중 배정 비율**: 배정 건수 ÷ 전체 요청 건수입니다.
 - **위반 ≠ 0**: 근무·휴게·자격·병원 예약 규칙을 어겼다는 뜻이며, 그 배정안은 쓸 수 없습니다.
 - **이동시간 출처**: 왼쪽 메뉴에 표시된 값입니다.
-- **한계**: 인구 데이터는 아직 모의값입니다. 못 맡은 요청의 대부분은 모든 인력의 점심 휴게가 12시로 같아서 생깁니다
-  ('부족 자원·비용 리포트' 페이지 참고).
+- **한계**: 어르신·요청은 가상입니다. 휴게가 모두 12시이면 못 맡은 요청의 대부분이 점심 휴게와 겹쳐서 생깁니다.
+  위의 '12·13시 나눔'을 눌러 비교해 보세요('부족 자원·비용 리포트' 페이지 참고).
         """)
 
     viol_total = int(summ["위반"].sum())
