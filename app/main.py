@@ -49,10 +49,13 @@ nav = st.navigation({
     "설정": [_page("sources.py", "데이터 연결·출처", ":material/cable:")],
 })
 
+from app._ui import inject_css  # noqa: E402
+
+inject_css()
 st.markdown(
-    "<div style='border-left:3px solid #e0a100;padding:4px 12px;margin-bottom:8px;font-size:0.85rem;"
-    "color:inherit;opacity:0.85;'><b>가상 데이터 기반 실험</b> · 어르신·인력·요청은 모두 가상입니다. "
-    "실제 개인정보를 넣지 마세요.</div>",
+    "<div style='display:flex;justify-content:flex-end;margin-bottom:4px'>"
+    "<span style='font-size:0.78rem;background:#faeeda;color:#633806;padding:3px 12px;border-radius:6px'>"
+    "<b>가상 데이터 기반 실험</b> · 어르신·인력·요청은 모두 가상입니다. 실제 개인정보를 넣지 마세요.</span></div>",
     unsafe_allow_html=True,
 )
 nav.run()

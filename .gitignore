@@ -6,7 +6,8 @@ osrm/.env
 __pycache__/
 *.pyc
 .pytest_cache/
-.streamlit/
+.streamlit/*
+!.streamlit/config.toml
 streamlit_log.txt
 
 # ── 대용량·재생성 가능 파일 ───────────────────────────────────────────────

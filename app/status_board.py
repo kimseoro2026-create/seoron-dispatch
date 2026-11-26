@@ -101,16 +101,73 @@ if _bad:
                + ", ".join(sorted({b['request_id'] or '-' for b in _bad}))
                + ". '취소·지연 대응' 또는 '배정·승인'의 확정 해제로 처리해 주세요.")
 
-# FR-02 상태별 집계 (표에 보이는 행으로 센다 → 아래 표와 숫자가 같다)
-cols = st.columns(3) + st.columns(3)        # 6칸 한 줄은 이름이 잘려 3칸 두 줄로
-for col, s in zip(cols, (STATUS_NEEDS_REVIEW, STATUS_NOT_RUN, STATUS_PROPOSED, STATUS_UNASSIGNED,
-                         STATUS_CONFIRMED, STATUS_CANCELLED)):
-    col.metric(s, f"{c[s]}건")
-p1, p2, p3 = st.columns(3)
-p1.metric("확정된 어르신(고유 인원)", f"{c['confirmed_people']}명", help="같은 어르신이 2건이어도 1명으로 셉니다.")
-p2.metric("확정 + 제안 어르신(고유 인원)", f"{c['planned_people']}명")
-p3.metric("보이는 요청", f"{c['total']}건")
-st.caption("승인 대기(협약기관·인력 수락), 진행, 완료: 해당 없음 — 협약기관 수락과 인력용 앱은 후속 단계 기능입니다.")
+# FR-03 먼저 볼 것(카드와 아래 표가 같은 목록을 센다)
+order = {"시간 지남": 0, "임박": 1}
+first = [r for r in rows if r["urgent"] or r["status"] == STATUS_CANCELLED
+         or (r["priority"] >= 2 and r["status"] in (STATUS_UNASSIGNED, STATUS_NEEDS_REVIEW))]
+first.sort(key=lambda r: (order.get(r["urgent"], 2), -r["priority"], r["latest_start_min"]))
+
+# FR-02 큰 숫자 카드 (표에 보이는 행으로 센다 → 아래 표와 숫자가 같다)
+from app._ui import kpi_cards  # noqa: E402
+
+_wait = c[STATUS_NOT_RUN] + c[STATUS_NEEDS_REVIEW]
+kpi_cards([
+    {"tag": date, "tone": "teal", "icon": "assignment", "value": c["total"], "unit": "건", "label": "들어온 요청",
+     "sub": f"계산 전·확인 필요 {_wait}건" if _wait else "모두 계산에 들어감"},
+    {"tag": algorithm, "tone": "blue", "icon": "route", "value": c[STATUS_PROPOSED], "unit": "건", "label": "배정 제안",
+     "sub": f"확정 {c[STATUS_CONFIRMED]}건"},
+    {"tag": "확인 필요", "tone": "red", "icon": "person_off", "value": c[STATUS_UNASSIGNED], "unit": "건",
+     "label": "못 맡은 요청", "sub": f"먼저 볼 것 {len(first)}건"},
+    {"tag": "고유 인원", "tone": "gray", "icon": "volunteer_activism", "value": c["planned_people"], "unit": "명",
+     "label": "돌봄받을 어르신", "sub": f"제안 포함 · 확정 {c['confirmed_people']}명"},
+])
+
+with st.expander("상태별 건수 자세히"):
+    cols = st.columns(3) + st.columns(3)        # 6칸 한 줄은 이름이 잘려 3칸 두 줄로
+    for col, s in zip(cols, (STATUS_NEEDS_REVIEW, STATUS_NOT_RUN, STATUS_PROPOSED, STATUS_UNASSIGNED,
+                             STATUS_CONFIRMED, STATUS_CANCELLED)):
+        col.metric(s, f"{c[s]}건")
+    p1, p2, p3 = st.columns(3)
+    p1.metric("확정된 어르신(고유 인원)", f"{c['confirmed_people']}명", help="같은 어르신이 2건이어도 1명으로 셉니다.")
+    p2.metric("확정 + 제안 어르신(고유 인원)", f"{c['planned_people']}명")
+    p3.metric("보이는 요청", f"{c['total']}건")
+    st.caption("승인 대기(협약기관·인력 수락), 진행, 완료: 해당 없음 — 협약기관 수락과 인력용 앱은 후속 단계 기능입니다.")
+
+
+# 30일 흐름: 실제 조건 실험 결과 파일에서(오늘 날짜의 저장소 숫자와는 별개)
+@st.cache_data(show_spinner=False)
+def _trend(path_str: str) -> pd.DataFrame:
+    from simulator.real_summary import daily_trend
+    return daily_trend(pd.read_csv(path_str, encoding="utf-8-sig"))
+
+
+from simulator.real_summary import latest_real_files  # noqa: E402
+
+_tf = latest_real_files(ROOT / "data" / "experiments").get(("base", "0.9"))
+if _tf is not None:
+    import altair as alt
+
+    from app._ui import is_dark
+
+    _t = _trend(str(_tf))
+    _t["방식"] = _t["algorithm"].map({"request_order": "신청순 (지금)", "optimize": "AI 최적화"})
+    _t["날짜"] = pd.to_datetime(_t["service_date"])
+    _t["어르신(명/일)"] = _t["unique_beneficiaries"].round(1)
+    _gray, _teal = ("#7d838c", "#5dcaa5") if is_dark() else ("#9a9890", "#1d9e75")
+    with st.container(border=True):
+        st.markdown("**30일 동안 제때 돌봄받은 어르신 (명/일)**")
+        _x = alt.X("날짜:T", title=None, axis=alt.Axis(format="%m/%d", labelAngle=0))
+        _y = alt.Y("어르신(명/일):Q", title=None, stack=None, scale=alt.Scale(zero=False))
+        _tip = ["날짜:T", "방식:N", "어르신(명/일):Q"]
+        _ai = _t[_t["algorithm"] == "optimize"]
+        _area = alt.Chart(_ai).mark_area(color=_teal, opacity=0.18).encode(x=_x, y=_y)
+        _lines = alt.Chart(_t).mark_line(strokeWidth=2).encode(
+            x=_x, y=_y, tooltip=_tip,
+            color=alt.Color("방식:N", scale=alt.Scale(domain=["AI 최적화", "신청순 (지금)"], range=[_teal, _gray]),
+                            legend=alt.Legend(orient="top", title=None)))
+        st.altair_chart((_area + _lines).properties(height=200), use_container_width=True)
+        st.caption(f"인력 바쁨(부하율 0.9) · 휴게 모두 12시 · 날마다 시드 {int(_t['n_seeds'].max())}개 평균 · "
+                   f"자세한 비교는 '효과 요약' · 출처 파일: {_tf.name}")
 
 # FR-03 먼저 볼 것
 # 날씨(기상청 단기예보, 참고) — 저장된 실제 호출 결과만 읽는다. 화면을 열 때 외부로 호출하지 않는다.
@@ -138,10 +195,6 @@ with st.expander("날씨 예보 (기상청 단기예보, 참고)"):
                    "날씨는 주의 표시용이며 배정 계산·일정 변경에 쓰지 않습니다.")
 
 st.subheader("먼저 볼 것")
-order = {"시간 지남": 0, "임박": 1}
-first = [r for r in rows if r["urgent"] or r["status"] == STATUS_CANCELLED
-         or (r["priority"] >= 2 and r["status"] in (STATUS_UNASSIGNED, STATUS_NEEDS_REVIEW))]
-first.sort(key=lambda r: (order.get(r["urgent"], 2), -r["priority"], r["latest_start_min"]))
 if not first:
     st.success("기준 시각에 급한 요청이 없습니다.")
 else:

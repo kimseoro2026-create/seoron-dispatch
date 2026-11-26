@@ -54,3 +54,13 @@ def test_latest_real_files_picks_newest_by_name(tmp_path):
         (tmp_path / n).write_text("x")
     got = latest_real_files(tmp_path)
     assert got[("base", "0.9")].name == "lab-m2-real_base_r0.9-20261122-120000.csv"
+
+
+def test_daily_trend_averages_seeds_per_date():
+    from simulator.real_summary import daily_trend
+    d = pd.DataFrame([_day("optimize", 30), _day("optimize", 34, seed=43), _day("request_order", 20),
+                      _day("nearest", 99), _day("optimize", 10, date="2026-11-03")])
+    t = daily_trend(d).set_index(["service_date", "algorithm"])
+    assert t.loc[("2026-11-02", "optimize"), "unique_beneficiaries"] == 32.0
+    assert t.loc[("2026-11-02", "optimize"), "n_seeds"] == 2
+    assert "nearest" not in set(t.index.get_level_values(1))

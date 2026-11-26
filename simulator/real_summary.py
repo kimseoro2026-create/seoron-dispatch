@@ -41,6 +41,13 @@ def latest_real_files(exp_dir: Path) -> dict[tuple[str, str], Path]:
     return out
 
 
+def daily_trend(d: pd.DataFrame, algos=("request_order", "optimize")) -> pd.DataFrame:
+    """날짜별 고유 인원 평균(시드 평균). 열: service_date, algorithm, unique_beneficiaries, n_seeds."""
+    d = d[d["algorithm"].isin(algos)]
+    g = d.groupby(["service_date", "algorithm"])["unique_beneficiaries"]
+    return pd.DataFrame({"unique_beneficiaries": g.mean(), "n_seeds": g.size()}).reset_index()
+
+
 def _by_day(d: pd.DataFrame, algo: str) -> pd.Series:
     return d[d["algorithm"] == algo].set_index(["service_date", "seed"])["unique_beneficiaries"]
 
