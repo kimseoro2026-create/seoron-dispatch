@@ -99,10 +99,28 @@ CREATE TABLE IF NOT EXISTS audit_logs(
 """
 
 
+_PATH_HOOK = None
+
+
+def set_path_hook(fn) -> None:
+    """화면이 접속한 아이디별 저장소 파일을 고르게 한다. fn() 이 경로를 주면 그 파일, None 이면 기본 파일.
+
+    store 는 streamlit 을 모른다. 화면(app/_auth.py)이 세션을 보고 경로를 주는 함수를 등록한다.
+    """
+    global _PATH_HOOK
+    _PATH_HOOK = fn
+
+
 def default_store_path() -> Path:
-    """SEORON_DB_PATH 가 있으면 그 파일, 없으면 data/store/seoron.db (git 제외)."""
+    """SEORON_DB_PATH 가 있으면 그 파일, 다음은 아이디별 파일(로그인 시), 없으면 data/store/seoron.db (git 제외)."""
     env = os.environ.get("SEORON_DB_PATH")
-    return Path(env) if env else ROOT / "data" / "store" / "seoron.db"
+    if env:
+        return Path(env)
+    if _PATH_HOOK is not None:
+        p = _PATH_HOOK()
+        if p:
+            return Path(p)
+    return ROOT / "data" / "store" / "seoron.db"
 
 
 def _now() -> str:

@@ -92,7 +92,9 @@ saved_models = _cached_models(_n_cache_files())
 options = [(f"AI 정리 · 저장된 결과" + (f" ({m})" if len(saved_models) > 1 else ""), "llm", m, False)
            for m in saved_models]
 options.append(("규칙으로 정리 (비교용 모의)", "rules", None, False))
-if cfg:
+from app._auth import field_mode  # noqa: E402
+
+if cfg and not field_mode():      # 현장 체험에서는 외부 AI 호출을 숨긴다(저장된 결과·규칙만)
     options.append(("AI 정리 · 지금 새로 호출", "llm", cfg.model, True))
 
 with st.sidebar:

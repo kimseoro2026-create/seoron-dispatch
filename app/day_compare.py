@@ -24,6 +24,7 @@ if str(ROOT) not in sys.path:
 import pandas as pd
 import streamlit as st
 
+from app._auth import field_mode
 from store import Store
 
 # 운영 데이터 저장소: 확인된 요청 카드, 계산 실행 기록, 승인. 새로고침·다른 화면에서도 같은 값을 본다.
@@ -242,7 +243,8 @@ with st.sidebar:
         if transit_share > 0:
             st.caption(f"인력 이동시간: 자차 인력은 **자동차 · {src_label}**, 대중교통 인력은 **대략값(보정 모형)** — "
                        f"ODsay 표본 {_wmodel['n_pairs']}쌍으로 맞춘 식에 여유 {_wmodel['margin']:.0f}분을 더함. "
-                       f"검사 구간 평균 오차 {_wmodel['test_mae_min']:.0f}분. 승인 전 아래 '대중교통 구간 실제 확인'으로 다시 확인하세요.")
+                       f"검사 구간 평균 오차 {_wmodel['test_mae_min']:.0f}분."
+                       + ("" if field_mode() else " 승인 전 아래 '대중교통 구간 실제 확인'으로 다시 확인하세요."))
         else:
             st.caption(f"인력 이동시간: **자동차 · {src_label}** (출발 시각·교통 상황 반영 안 함)")
         _es = _escort_status(date, json.dumps(_store.day_inputs(date), sort_keys=True, default=str), stamp)
@@ -587,7 +589,7 @@ if tab_names:
 # ── 대중교통 인력 이동 실제 확인 (docs/travel_modes_plan.md 3-2의 3번) ───────────
 # 엔진은 대중교통 인력의 이동을 대략값(보정 모형)으로 계산한다. 승인 전에 그 배정안이 실제로 지나는
 # 연결 구간만 ODsay 로 조회해 다시 검증하고, 늦어지는 인력의 일정만 같은 순서로 시각을 다시 맞춘다.
-if transit_share > 0 and results:
+if transit_share > 0 and results and not field_mode():   # 현장 체험에서는 외부 길찾기 호출을 숨긴다
     with st.expander("② 대중교통 구간 실제 확인 (승인 전 권장)", expanded=False):
         st.caption("대중교통 인력의 이동은 대략값으로 계산했습니다. 버튼을 누르면 이 배정안이 실제로 지나는 연결 구간만 "
                    "ODsay 대중교통 길찾기로 조회해(이미 조회한 구간은 다시 부르지 않음) 규칙을 다시 확인합니다. "
@@ -703,8 +705,8 @@ else:
         elif _rq_raw:
             st.warning("대중교통 구간 실제 확인에서 모든 구간이 확인되지 않았습니다. 아래 표는 대략값 시각입니다.")
         else:
-            st.info("대중교통으로 이동하는 인력이 있습니다. 아래 표의 시각은 대략값입니다. "
-                    "승인 전에 위 '대중교통 구간 실제 확인'을 먼저 해 보세요.")
+            st.info("대중교통으로 이동하는 인력이 있습니다. 아래 표의 시각은 대략값입니다."
+                    + ("" if field_mode() else " 승인 전에 위 '대중교통 구간 실제 확인'을 먼저 해 보세요."))
 
     # 담당자가 이 배정안을 처음 본 시점의 일정 버전. 그사이 다른 승인이 있으면 오래된 화면으로 보고 막는다(PRD 7장).
     seen_key = f"seen_version_{date}_{run_id}"

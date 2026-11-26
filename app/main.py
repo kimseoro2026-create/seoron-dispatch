@@ -33,25 +33,33 @@ def _page(name: str, title: str, icon: str, **kw):
     return st.Page(str(APP_DIR / name), title=title, icon=icon, **kw)
 
 
-nav = st.navigation({
-    "오늘 운영": [
-        _page("status_board.py", "오늘의 현황", ":material/home:", default=True),
-        _page("request_intake.py", "요청 접수", ":material/inbox:"),
-        _page("day_compare.py", "배정·승인", ":material/event_available:"),
-        _page("events.py", "취소·지연 대응", ":material/sync_problem:"),
-    ],
-    "인력": [_page("people.py", "인력·근무", ":material/group:")],
-    "효과·리포트": [
-        _page("effect_summary.py", "효과 요약", ":material/insights:"),
-        _page("shortage_report.py", "부족 자원·비용", ":material/payments:"),
-        _page("lab.py", "실험실", ":material/science:"),
-    ],
-    "설정": [_page("sources.py", "데이터 연결·출처", ":material/cable:")],
-})
-
+from app._auth import FIELD_HIDDEN, require_login, sidebar_account  # noqa: E402
 from app._ui import inject_css  # noqa: E402
 
 inject_css()
+user = require_login()          # Secrets 에 아이디가 있으면 로그인 화면(없으면 지금처럼 바로 열림)
+hidden = FIELD_HIDDEN if (user and user["mode"] == "field") else ()
+
+menu = {
+    "오늘 운영": [
+        ("status_board.py", "오늘의 현황", ":material/home:", {"default": True}),
+        ("request_intake.py", "요청 접수", ":material/inbox:", {}),
+        ("day_compare.py", "배정·승인", ":material/event_available:", {}),
+        ("events.py", "취소·지연 대응", ":material/sync_problem:", {}),
+    ],
+    "인력": [("people.py", "인력·근무", ":material/group:", {})],
+    "효과·리포트": [
+        ("effect_summary.py", "효과 요약", ":material/insights:", {}),
+        ("shortage_report.py", "부족 자원·비용", ":material/payments:", {}),
+        ("lab.py", "실험실", ":material/science:", {}),
+    ],
+    "설정": [("sources.py", "데이터 연결·출처", ":material/cable:", {})],
+}
+nav = st.navigation({g: [_page(f, t, i, **kw) for f, t, i, kw in items if f not in hidden]
+                     for g, items in menu.items() if any(f not in hidden for f, *_ in items)})
+if user:
+    sidebar_account(user)
+
 st.markdown(
     "<div style='display:flex;justify-content:flex-end;margin-bottom:4px'>"
     "<span style='font-size:0.78rem;background:#faeeda;color:#633806;padding:3px 12px;border-radius:6px'>"
