@@ -194,7 +194,17 @@ with st.sidebar:
     if not dates:
         st.error("data/processed/requests.csv 가 없습니다. python -m f0 all --offline 을 먼저 실행하세요.")
         st.stop()
-    date = st.selectbox("날짜", dates, index=0)
+    # 오늘부터 보인다(지난 날짜는 숨김, 12/02 사용자 요청). 요청 접수에서 넘어오면 그 요청 날짜를 미리 고른다.
+    from app._today import from_today
+    dates, _has_future = from_today(dates)
+    if not _has_future:
+        st.caption("운영 기간이 지나 지난 날짜를 보여 줍니다.")
+    _goto = st.session_state.pop("goto_date", None)
+    if _goto in dates:
+        st.session_state["dc_date"] = _goto
+    if st.session_state.get("dc_date") not in dates:
+        st.session_state.pop("dc_date", None)
+    date = st.selectbox("날짜", dates, key="dc_date", help="오늘부터 고를 수 있어요. 지난 날짜는 보이지 않습니다.")
     algos = ["신청순", "근거리", "AI 최적화"]
     selected = st.multiselect("비교할 방식", algos, default=algos,
                               help="신청순: 먼저 신청한 요청부터 배정(기존 방식)  \n"
@@ -361,9 +371,36 @@ if results:
 
     st.subheader(f"① {date} 계산 결과")
     if day_cards:
-        st.info(f"담당자가 확인한 요청 **{len(day_cards)}건**을 넣어 계산했습니다. "
-                "번호가 '카드-'(요청 카드 검토) 또는 '가져옴-'(자료 불러오기)으로 시작하는 요청입니다. "
-                "같은 어르신·같은 서비스 요청이 원래 목록에 있으면 새로 확인한 값으로 바꿨습니다.")
+        # 담당자가 직접 넣은 요청이 계산에 들어갔는지, 누가 맡는지를 맨 위에서 바로 보여 준다(12/02 사용자 확인 요청).
+        from f0.names import synthetic_name
+        _names = {p["item_id"]: p.get("name") for p in _store.places("beneficiary")}
+        _pick = next((a for a in ("AI 최적화", *results) if a in results and results[a]["usable"]), None)
+        _asg = {x["request_id"]: x for x in results[_pick]["assignments"]} if _pick else {}
+        _una = {u["request_id"]: u for u in results[_pick]["unassigned"]} if _pick else {}
+        _rows = []
+        for c in day_cards:
+            rid = c["request_id"]
+            if rid in _asg:
+                res = f"✅ {_asg[rid]['worker_id']} 인력 · {_hhmm(_asg[rid]['arrive_min'])} 도착"
+            elif rid in _una:
+                res = "❌ 못 맡음 · " + REASON_KO.get(_una[rid].get("reason"), _una[rid].get("reason") or "사유 미상")
+            elif rid in plan_exclude:
+                res = "이번 계산에서 뺌"
+            else:
+                res = "계산 결과 없음"
+            if c["service_type"] == "hospital_escort":
+                when = f"예약 {_hhmm(c['appointment_min'])}"
+            else:
+                when = f"{_hhmm(c['earliest_start_min'])}~{_hhmm(c['latest_start_min'])} 시작"
+            _rows.append({"요청번호": rid,
+                          "어르신": _names.get(c["beneficiary_id"]) or synthetic_name(c["beneficiary_id"]),
+                          "서비스": SERVICE_KO.get(c["service_type"], c["service_type"]), "시간": when,
+                          f"{_pick or '계산'} 결과": res})
+        with st.container(border=True):
+            st.markdown(f"**직접 넣은 요청 {len(day_cards)}건** — 이 날 계산에 들어갔습니다")
+            st.dataframe(pd.DataFrame(_rows), hide_index=True, width="stretch")
+            st.caption("같은 날 같은 어르신·같은 서비스 요청이 원래 목록에 있으면, 새로 넣은 내용으로 바꿔 계산합니다. "
+                       "확정하려면 아래 ③ 승인에서 수락하세요.")
     if plan_exclude:
         st.info(f"'계산할 요청 고르기'에서 **{len(plan_exclude)}건**을 이번 계산에서 뺐습니다(취소가 아닙니다).")
     n_locked = len(_store.confirmed(date))

@@ -6,4 +6,6 @@ import pytest
 def _temp_store(tmp_path, monkeypatch):
     path = tmp_path / "store.db"
     monkeypatch.setenv("SEORON_DB_PATH", str(path))
+    # 화면의 '오늘'을 실험 시작일로 고정한다(배정·승인은 오늘부터 보이므로, 실험 날짜를 쓰는 기존 테스트가 그대로 돈다).
+    monkeypatch.setenv("SEORON_TODAY", "2026-11-02")
     return path

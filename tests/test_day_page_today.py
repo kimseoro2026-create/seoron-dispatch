@@ -1,0 +1,48 @@
+"""배정·승인: 오늘부터 보이기, 요청 접수에서 넘어온 날짜 미리 고르기, 직접 넣은 요청 결과 상자(2026-12-02 사용자 요청)."""
+import datetime as dt
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+DATA = ROOT / "data" / "processed"
+pytestmark = pytest.mark.skipif(not (DATA / "requests.csv").exists(), reason="생성 데이터 없음")
+
+
+def _day_page():
+    from streamlit.testing.v1 import AppTest
+    return AppTest.from_file(str(ROOT / "app" / "day_compare.py"), default_timeout=240)
+
+
+def test_dates_start_from_today(monkeypatch):
+    monkeypatch.setenv("SEORON_TODAY", "2026-12-02")
+    at = _day_page().run()
+    assert not at.exception, [e.message for e in at.exception]
+    box = at.sidebar.selectbox[0]
+    assert box.value == "2026-12-02" and min(box.options) == "2026-12-02"
+
+
+def test_entered_request_shows_in_box_with_result(monkeypatch, _temp_store):
+    monkeypatch.setenv("SEORON_TODAY", "2026-12-02")
+    from streamlit.testing.v1 import AppTest
+    form = AppTest.from_file(str(ROOT / "app" / "request_form.py"), default_timeout=120).run()
+    form.selectbox[0].set_value("B0001").run()
+    form.radio[0].set_value("가사지원").run()
+    form.date_input[0].set_value(dt.date(2026, 12, 11)).run()
+    form.time_input[0].set_value(dt.time(10, 0)).run()
+    form.number_input[0].set_value(120).run()
+    next(t for t in form.text_input if t.label == "넣는 사람").input("테스트").run()
+    next(b for b in form.button if b.label == "확인했어요 → 배정에 넣기").click().run()
+    assert form.session_state["goto_date"] == "2026-12-11"
+
+    day = _day_page()
+    day.session_state["goto_date"] = "2026-12-11"       # 같은 세션에서 넘어온 것처럼
+    day.run()
+    assert not day.exception, [e.message for e in day.exception]
+    assert day.sidebar.selectbox[0].value == "2026-12-11"
+    assert any("직접 넣은 요청 1건" in m.value for m in day.markdown)
+    from f0.names import synthetic_name
+    table = next(d.value for d in day.dataframe if "요청번호" in d.value.columns)
+    assert table.iloc[0]["어르신"] == synthetic_name("B0001")
+    result = table.iloc[0][[c for c in table.columns if c.endswith("결과")][0]]
+    assert result.startswith(("✅", "❌"))

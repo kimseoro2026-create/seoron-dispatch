@@ -320,6 +320,8 @@ with right:
                                        final=final, action=action, reason=reason.strip(),
                                        reviewer=reviewer.strip(), request=req, ops=ops)
                 st.session_state.pop(tries_key, None)
+                if req is not None:
+                    st.session_state["goto_date"] = req["service_date"]   # 배정·승인으로 가면 이 날짜를 미리 고른다
     last = store.card_review(card_key)
     if last is not None:
         n_edit = sum(1 for k, v in last["final"].items()

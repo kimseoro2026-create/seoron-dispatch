@@ -314,6 +314,7 @@ if st.button("확인했어요 → 배정에 넣기", type="primary", disabled=bo
             st.session_state["rf_last"] = {"request_id": req["request_id"], "service_date": req["service_date"],
                                            "priority": req["priority"], "reason": req["priority_reason"]}
             st.session_state["rf_n"] = n + 1
+            st.session_state["goto_date"] = req["service_date"]     # 배정·승인으로 가면 이 날짜를 미리 고른다
             st.rerun()
 
 last = st.session_state.get("rf_last")
@@ -324,7 +325,8 @@ if last:
         msg += f" (먼저 챙길 어르신: {last['reason']})"
     st.success(msg)
     try:
-        st.page_link("day_compare.py", label="배정·승인 화면으로 가기", icon=":material/arrow_forward:")
+        st.page_link("day_compare.py", label=f"배정·승인 화면으로 가기 ({last['service_date']} 계산)",
+                     icon=":material/arrow_forward:")
     except Exception:  # noqa: BLE001 — 단독 실행(테스트)에서는 메뉴가 없어 링크를 그리지 않는다
         pass
 
