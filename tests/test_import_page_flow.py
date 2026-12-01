@@ -51,6 +51,6 @@ def test_sample_import_review_and_day_calc(_temp_store):
     day.run()
     day.sidebar.selectbox[0].set_value("2026-11-24").run()
     assert not day.exception, [e.message for e in day.exception]
-    assert any("확인한 요청" in m.value and "4건" in m.value for m in day.info)
+    assert any("직접 넣은 요청 4건" in m.value for m in day.markdown)
     # 그날 결과의 검증 문구(30일 실험 표는 '효과 요약' 화면으로 옮겨 여기에는 없다)
     assert any("위반 0건" in m.value for m in day.caption)

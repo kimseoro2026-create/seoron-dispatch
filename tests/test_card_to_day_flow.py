@@ -60,7 +60,7 @@ def test_day_page_includes_confirmed_card(_temp_store):
     at.run()
     at.sidebar.selectbox[0].set_value(req["service_date"]).run()
     assert not at.exception, [e.message for e in at.exception]
-    assert any("확인한 요청" in m.value for m in at.info)
+    assert any("직접 넣은 요청 1건" in m.value for m in at.markdown)
     # 세 방식 모두 검증기를 거친다(위반이 있으면 화면에 오류 문구가 뜬다)
     assert any("위반 0건" in m.value for m in at.markdown) or any("위반 0건" in s.value for s in at.success) \
         or any("위반 0건" in c.value for c in at.caption)
