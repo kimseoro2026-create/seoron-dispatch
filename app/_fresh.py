@@ -13,6 +13,7 @@ import importlib
 import os
 import sys
 import time
+import types
 from pathlib import Path
 
 _STATE_ATTR = "_seoron_fresh_state"   # sys 에 붙여 화면 재실행 사이에도 유지한다
@@ -55,35 +56,69 @@ def project_modules(root: Path) -> list[str]:
     return sorted(out)
 
 
+def _deps(name: str, names: set[str]) -> set[str]:
+    """name 모듈이 쓰는 프로젝트 모듈: 전역 이름이 그 모듈이거나, 그 모듈에서 가져온 함수·클래스인 것."""
+    mod = sys.modules.get(name)
+    out = set()
+    for v in list(vars(mod).values()) if mod else []:
+        n = v.__name__ if isinstance(v, types.ModuleType) else getattr(v, "__module__", None)
+        if isinstance(n, str) and n in names and n != name:
+            out.add(n)
+    return out
+
+
 def reload_stale(root: Path) -> list[str]:
-    """바뀐 프로젝트 모듈을 다시 읽고, 다시 읽은 모듈 이름을 돌려준다."""
+    """바뀐 프로젝트 모듈과, 그 모듈에서 이름을 가져다 쓰는 모듈을 의존 순서대로 다시 읽는다.
+
+    바뀐 모듈만 다시 읽으면 'from f0.apiclient import ApiCallError' 처럼 이름을 가져간 모듈이 옛 클래스를 들고 있어
+    except 가 새 예외를 못 잡거나(12/02 배포), 패키지가 옛 Store 를 내보낸다. 그래서 쓰는 쪽까지 함께,
+    쓰이는 모듈 먼저 다시 읽는다. 반환: 다시 읽은 모듈 이름(읽은 순서).
+    """
     state = _state()
-    reloaded = []
-    for name in project_modules(root):
+    names = project_modules(root)
+    changed = {}
+    for name in names:
         mod = sys.modules.get(name)
         try:
             mtime = Path(mod.__file__).stat().st_mtime
         except (OSError, AttributeError, TypeError):
             continue
-        last = state["loaded"].get(name, state["baseline"])
-        if mtime > last:
-            try:
-                importlib.reload(mod)
-            except Exception:   # 다시 읽기 실패는 화면을 막지 않는다(예전 모듈 그대로 사용)
-                continue
-            state["loaded"][name] = mtime
-            reloaded.append(name)
-    # 하위 모듈만 바뀌어도 상위 패키지(__init__ 의 'from store.db import Store' 등)가 옛 객체를 들고 있으므로
-    # 상위 패키지도 다시 읽는다(깊은 것부터).
-    parents = sorted({".".join(n.split(".")[:i]) for n in reloaded for i in range(1, n.count(".") + 1)} - set(reloaded),
-                     key=lambda x: -x.count("."))
-    for name in parents:
+        if mtime > state["loaded"].get(name, state["baseline"]):
+            changed[name] = mtime
+    if not changed:
+        return []
+    name_set = set(names)
+    deps = {n: _deps(n, name_set) for n in names}
+    todo = set(changed)
+    grew = True
+    while grew:                                   # 바뀐 모듈을 (직간접으로) 쓰는 모듈까지
+        add = {n for n in names if n not in todo and deps[n] & todo}
+        grew = bool(add)
+        todo |= add
+    order, done = [], set()
+
+    def visit(n: str, path: set[str]) -> None:   # 쓰이는 모듈 먼저(순환은 이름순으로 끊음)
+        if n in done or n in path:
+            return
+        path.add(n)
+        for d in sorted(deps[n] & todo):
+            visit(d, path)
+        path.discard(n)
+        done.add(n)
+        order.append(n)
+
+    for n in sorted(todo):
+        visit(n, set())
+    reloaded = []
+    for name in order:
         mod = sys.modules.get(name)
         if mod is None:
             continue
         try:
             importlib.reload(mod)
-        except Exception:
+        except Exception:   # 다시 읽기 실패는 화면을 막지 않는다(예전 모듈 그대로 사용)
             continue
+        if name in changed:
+            state["loaded"][name] = changed[name]
         reloaded.append(name)
     return reloaded

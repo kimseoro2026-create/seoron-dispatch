@@ -56,3 +56,31 @@ def test_parent_package_reexport_gets_new_class(tmp_path, monkeypatch):
     assert fakestore_fresh.Store().places() == []
     for k in [k for k in sys.modules if k.startswith("fakestore_fresh")]:
         del sys.modules[k]
+
+
+def test_importer_of_changed_module_gets_new_exception_class(tmp_path, monkeypatch):
+    """12/02 배포: 'from pkg.client import CallError' 를 쓰는 모듈은 client 가 바뀌면 함께 다시 읽어야 except 가 잡는다."""
+    pkg = tmp_path / "fakeapi_fresh"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    client = pkg / "client.py"
+    client.write_text("class CallError(Exception):\n    pass\ndef call():\n    raise CallError('x')\n", encoding="utf-8")
+    (pkg / "zuser.py").write_text(
+        "from fakeapi_fresh.client import CallError, call\n"
+        "def safe():\n    try:\n        call()\n    except CallError:\n        return 'caught'\n", encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.setattr(sys, _fresh._STATE_ATTR, {"baseline": time.time(), "loaded": {}}, raising=False)
+    import fakeapi_fresh.zuser as u
+    assert u.safe() == "caught"
+    client.write_text("class CallError(Exception):\n    pass\ndef call():\n    raise CallError('y')\n", encoding="utf-8")
+    future = time.time() + 5
+    os.utime(client, (future, future))
+    sys.dont_write_bytecode = True
+    try:
+        order = _fresh.reload_stale(tmp_path)
+    finally:
+        sys.dont_write_bytecode = False
+    assert order.index("fakeapi_fresh.client") < order.index("fakeapi_fresh.zuser")
+    assert u.safe() == "caught"
+    for k in [k for k in sys.modules if k.startswith("fakeapi_fresh")]:
+        del sys.modules[k]
