@@ -1853,3 +1853,20 @@ claude-haiku 비교, 확인 완료 카드 → 배정 입력 연결.
 - 배포에서 병원 검색을 쓰려면 Streamlit Secrets 최상위에 `KOREACONNECT_API_USER_KEY_ID` 가 있어야 함(없으면 '인증키 없음' 표시).
 - 배정·승인 화면 표에는 아직 대상자 ID 로 보임(이름 표시는 다음).
 - 사용 설명서 4장 갱신, 메모 자동 읽기(AI)는 다음 기회.
+
+## 2026-12-02 — 배포 서버 병원 검색 차단 → 주변 병원 목록 미리 받기
+
+한 일
+- 배포(Streamlit Cloud, 해외)에서 '심평원에서 찾기'가 실패. 진단 결과 플랫폼 웹 방화벽 차단 페이지
+  ("The request / response that are contrary to the Web firewall", text/html). 국내 PC에서는 같은 키·코드로 정상.
+- 진단 과정에서 배포 '다시 읽기'(app/_fresh.py) 문제 두 가지를 고침: 상위 패키지가 옛 Store 를 내보냄,
+  이름을 가져간 모듈이 옛 ApiCallError 를 들고 있어 except 실패 → 바뀐 모듈을 쓰는 모듈까지 의존 순서대로 다시 읽음.
+  ApiCallError 에 응답 앞부분(키 가림)·형식·상태를 붙여 화면에 보여 줌.
+- 차선책(사용자 결정): `tools/fetch_hospitals_wide.py` 로 권역 중심 반경 30km(region.yaml hospital_wide_radius_m)
+  병원기본목록 9,539곳을 받아 `data/processed/hospitals_wide.csv`(+ .json 받은 날·반경·건수). 배정 실험 목록(486곳)은 그대로.
+- 양식 병원 찾기: 권역 목록 + 넓은 목록에서 바로 찾고(권역 밖 표시), 그래도 없으면 실시간 검색.
+  방화벽 차단이면 "미리 받아 둔 목록에서 찾아 주세요"로 안내. 고른 권역 밖 병원은 places(location_source=hira_list).
+
+남은 일
+- 국내 서버(네이버 클라우드 등) 사용 여부 확인 — 되면 실시간 검색·체험 기록 유지까지 해결. 국내 클라우드도 막히는지 첫 확인 필요.
+- 넓은 목록은 받은 날 기준. 새 병원은 다시 받아야 함(국내 PC에서 `python -m tools.fetch_hospitals_wide`).

@@ -46,6 +46,9 @@ def search_hospitals(name: str, client: PlatformClient | None = None) -> SearchR
             head = getattr(e, "body_head", "")
             log.warning("hospital_search 응답을 읽을 수 없음 (HTTP %s, %s): %s", getattr(e, "status", None),
                         getattr(e, "content_type", ""), head)
+            if "firewall" in head.lower() or "web fire" in head.lower():
+                return SearchResult(ok=False, error="이 서버에서는 플랫폼 웹 방화벽이 실시간 병원 검색을 막습니다. "
+                                                    "미리 받아 둔 주변 병원 목록에서 찾아 주세요.")
             kind = ("안내 웹페이지(HTML)" if head.lower().startswith(("<!doctype", "<html"))
                     else "빈 응답" if not head else "알 수 없는 글")
             return SearchResult(ok=False, error=f"병원 검색 API가 결과 대신 {kind}을 보냈습니다"

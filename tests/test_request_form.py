@@ -104,7 +104,7 @@ def test_new_beneficiary_and_api_hospital_flow_into_day(_temp_store, monkeypatch
     at.time_input[0].set_value(dt.time(11, 0)).run()
     at.number_input[0].set_value(60).run()
     next(t for t in at.text_input if t.label == "병원 이름").input("방주").run()
-    _btn(at, "목록에 없으면 심평원에서 찾기").click().run()
+    _btn(at, "그래도 없으면 심평원에서 실시간 찾기").click().run()
     next(s for s in at.selectbox if s.label == "병원 고르기").set_value("TESTYKIHO1").run()
     _btn(at, "확인했어요 → 배정에 넣기").click().run()
     assert not at.exception, [e.message for e in at.exception]
@@ -132,7 +132,7 @@ def test_api_search_failure_is_shown_not_hidden(_temp_store, monkeypatch):
     at = _form().run()
     at.radio[0].set_value("병원동행").run()
     next(t for t in at.text_input if t.label == "병원 이름").input("없는병원이름").run()
-    _btn(at, "목록에 없으면 심평원에서 찾기").click().run()
+    _btn(at, "그래도 없으면 심평원에서 실시간 찾기").click().run()
     assert any("제때 응답하지" in e.value for e in at.error)
 
 
@@ -205,3 +205,44 @@ def test_hospital_search_unreadable_body_shows_what_came():
 
     r = search_hospitals("방주", client=Plain())
     assert not r.ok and "Access Denied" in r.error and "text/plain" in r.error
+
+
+def test_firewall_block_message():
+    from adapters.hospital_search import search_hospitals
+    from f0.apiclient import ApiCallError
+
+    class Waf:
+        def fetch_body(self, api, **v):
+            e = ApiCallError("invalid_response", "x")
+            e.body_head = "<br> <br> <center> <h2> The request / response that are contrary to the Web firewall"
+            e.content_type, e.status = "text/html", 200
+            raise e
+
+    r = search_hospitals("방주", client=Waf())
+    assert not r.ok and "방화벽" in r.error and "미리 받아 둔" in r.error
+
+
+def test_wide_list_hospital_is_found_without_api(_temp_store):
+    """미리 받은 넓은 목록에 있는 권역 밖 병원은 실시간 검색 없이 찾고, 고르면 장소(hira_list)로 저장된다."""
+    wide = ROOT / "data/processed/hospitals_wide.csv"
+    if not wide.exists():
+        pytest.skip("넓은 병원 목록 없음")
+    region = pd.read_csv(ROOT / "data/processed/hospitals.csv", dtype={"hospital_id": str})
+    w = pd.read_csv(wide, dtype={"hospital_id": str})
+    outside = w[~w["hospital_id"].isin(region["hospital_id"])].iloc[0]
+    day = _first_day()
+    at = _form().run()
+    at.selectbox[0].set_value("B0003").run()
+    at.radio[0].set_value("병원동행").run()
+    at.date_input[0].set_value(day).run()
+    at.time_input[0].set_value(dt.time(11, 0)).run()
+    at.number_input[0].set_value(60).run()
+    next(t for t in at.text_input if t.label == "병원 이름").input(outside["name"]).run()
+    next(s for s in at.selectbox if s.label == "병원 고르기").set_value(outside["hospital_id"]).run()
+    _who(at)
+    _btn(at, "확인했어요 → 배정에 넣기").click().run()
+    assert not at.exception, [e.message for e in at.exception]
+    from store import Store
+    s = Store(_temp_store)
+    assert [p["location_source"] for p in s.places()] == ["hira_list"]
+    assert s.ready_requests()[0]["hospital_node"] == f"HOSP:{outside['hospital_id']}"

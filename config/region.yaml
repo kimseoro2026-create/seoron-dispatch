@@ -11,6 +11,9 @@ region:
   agency: {name: "협력기관(가정 위치)", lat: 37.189, lon: 127.108}
   # 병원 조회 반경(미터) — center 기준, bbox 모서리까지 닿게
   hospital_search_radius_m: 9000
+  # 요청 접수 '병원 찾기'용 넓은 목록 반경(미터). 배포 서버(해외)는 플랫폼 웹 방화벽에 막혀 실시간 검색이 안 되므로
+  # 국내에서 미리 받아 둔다(tools/fetch_hospitals_wide.py → data/processed/hospitals_wide.csv). 배정 실험 목록과 별개.
+  hospital_wide_radius_m: 30000
   # 고령인구 조회(행안부 행정동별 성·연령별 인구). 행정기관코드는 같은 API의 시군구 목록(lv=2)에서 확인한 값
   population:
     admm_cd: "4159700000"   # 경기도 화성시 동탄구

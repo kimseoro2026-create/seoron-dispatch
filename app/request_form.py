@@ -49,6 +49,17 @@ def _hospitals() -> pd.DataFrame:
 
 
 @st.cache_data
+def _hospitals_wide() -> tuple[pd.DataFrame, dict]:
+    """요청 접수용 넓은 병원 목록(국내에서 미리 받은 심평원 병원기본목록). 없으면 빈 표."""
+    import json
+    p, m = DATA / "hospitals_wide.csv", DATA / "hospitals_wide.json"
+    if not p.exists():
+        return pd.DataFrame(columns=["hospital_id", "name", "class_name", "address", "lat", "lon"]), {}
+    return (pd.read_csv(p, dtype={"hospital_id": str}),
+            json.loads(m.read_text(encoding="utf-8")) if m.exists() else {})
+
+
+@st.cache_data
 def _base_requests() -> pd.DataFrame:
     return pd.read_csv(DATA / "requests.csv", usecols=["request_id", "service_date", "beneficiary_id", "service"],
                        dtype={"beneficiary_id": str})
@@ -177,8 +188,17 @@ if escort:
             if p["kind"] == "hospital" and q.strip() in p["name"]:
                 cands[p["item_id"]] = {**{kk: p.get(kk) for kk in ("name", "class_name", "address", "lat", "lon")},
                                        "hospital_id": p["item_id"], "new": False}
+        wide, wide_meta = _hospitals_wide()
+        for r in wide[wide["name"].str.contains(q.strip(), regex=False, na=False)].head(60).itertuples():
+            if r.hospital_id not in cands:
+                cands[r.hospital_id] = {"hospital_id": r.hospital_id, "name": r.name, "class_name": r.class_name,
+                                        "address": r.address, "lat": r.lat, "lon": r.lon, "new": True,
+                                        "source": "hira_list"}
+        if wide_meta:
+            st.caption(f"동탄 권역 병원과, 미리 받아 둔 주변 병원(반경 {wide_meta['radius_m'] // 1000}km, "
+                       f"{wide_meta['saved']:,}곳, {wide_meta['fetched_at']} 기준)에서 찾습니다.")
         api_key = f"rf_api_{q.strip()}"
-        if st.button("목록에 없으면 심평원에서 찾기", key=k("hapi")):
+        if st.button("그래도 없으면 심평원에서 실시간 찾기", key=k("hapi")):
             from adapters.hospital_search import search_hospitals
             with st.spinner("심평원 병원 목록에서 찾는 중…"):
                 st.session_state[api_key] = search_hospitals(q.strip())
@@ -190,17 +210,18 @@ if escort:
                 st.caption(f"심평원 검색 결과 {res.total if res.total is not None else len(res.hospitals)}곳 중 "
                            f"좌표가 있는 {len(res.hospitals)}곳을 보여 줍니다.")
                 for h in res.hospitals:
-                    cands.setdefault(h["hospital_id"], {**h, "new": True})
+                    cands.setdefault(h["hospital_id"], {**h, "new": True, "source": "hira_api"})
         if cands:
             hid = st.selectbox("병원 고르기", list(cands), index=None, key=k("hpick"),
                                format_func=lambda i: f"{cands[i]['name']} · {cands[i]['class_name']} · "
-                                                     f"{cands[i]['address']}" + (" · 심평원 검색" if cands[i]["new"] else ""),
+                                                     f"{cands[i]['address']}" + ({"hira_list": " · 권역 밖", "hira_api": " · 실시간 검색"}
+                                                                             .get(cands[i].get("source"), "")),
                                placeholder=f"{len(cands)}곳 중에서 주소를 보고 고르세요")
             hospital = cands.get(hid) if hid else None
             if hospital and hospital["new"]:
                 st.caption("권역 밖 병원일 수 있어요. 이동시간은 좌표로 계산한 **대략값**입니다.")
         else:
-            st.info("등록된 병원 목록에 같은 이름이 없습니다. **심평원에서 찾기**를 눌러 보세요.")
+            st.info("목록에 같은 이름이 없습니다. 이름을 줄여 적어 보거나(예: ‘성심’), **실시간 찾기**를 눌러 보세요.")
     else:
         st.caption("병원 이름을 두 글자 이상 적으면 찾아 줍니다.")
 
@@ -270,7 +291,7 @@ if st.button("확인했어요 → 배정에 넣기", type="primary", disabled=bo
         if hospital and hospital["new"]:
             store.add_place(kind="hospital", item_id=hospital["hospital_id"],
                             node_id=f"{HOSPITAL_PREFIX}{hospital['hospital_id']}", lat=hospital["lat"],
-                            lon=hospital["lon"], location_source="hira_api",
+                            lon=hospital["lon"], location_source=hospital.get("source", "hira_api"),
                             payload={kk: hospital[kk] for kk in ("name", "class_name", "address")}, actor=actor)
         now = dt.datetime.now()
         card_key = hashlib.sha256(f"{now.isoformat()}|{sorted(final.items())}".encode()).hexdigest()

@@ -1,0 +1,12 @@
+{
+  "source": "심평원 병원기본목록 API(공공데이터, 디지털융합플랫폼)",
+  "fetched_at": "2026-12-02",
+  "center": {
+    "lat": 37.189,
+    "lon": 127.108
+  },
+  "radius_m": 30000,
+  "received": 9539,
+  "saved": 9539,
+  "dropped_no_coords_or_duplicate": 0
+}
