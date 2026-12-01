@@ -239,7 +239,8 @@ def load_day(data_dir: str | Path, service_date: str,
              day_shifts: dict | None = None,
              transit_share: float | None = None,
              worker_transit: dict | None = None,
-             align_pickup: bool | None = None) -> DayInstance:
+             align_pickup: bool | None = None,
+             extra_places: list[dict] | None = None) -> DayInstance:
     """하루치 instance 를 만든다.
 
     travel 을 주지 않으면 그날 필요한 노드만으로 추정 행렬을 만든다.
@@ -254,6 +255,8 @@ def load_day(data_dir: str | Path, service_date: str,
     worker_transit: 미리 만든 대중교통 인력 이동 표(load_worker_transit). 주지 않으면 그날 노드로 만든다.
     align_pickup: 병원동행 픽업창을 travel 의 집→병원 시간에 맞춤(align_escort_pickup). None 이면
                   config 동행 수단이 transit 이고 escort_travel.align_pickup 이 켜져 있을 때만. 요청 카드는 그대로.
+    extra_places: 담당자가 새로 등록한 어르신 집·병원 [{node_id, lat, lon}] (저장소 places). 이동시간 행렬에 없으므로
+                  그날 쓰는 구간만 좌표로 추정해 채운다(source=estimate, 행렬 추정과 같은 식).
     """
     d = Path(data_dir)
     req = pd.read_csv(d / "requests.csv", dtype={"request_id": str, "beneficiary_id": str})
@@ -276,6 +279,8 @@ def load_day(data_dir: str | Path, service_date: str,
             | {r["hospital_node"] for r in requests if r.get("hospital_node")}
         )
         travel = load_travel(d, node_ids)
+    if extra_places and travel:
+        travel = fill_extra_travel(d, travel, _day_nodes(workers, requests), extra_places)
     for r in cards:
         # 카드 병원동행의 service_minutes 는 비워 두었다. 엔진·검증기는 이동+체류로 다시 계산하지만
         # 계약상 값이 있어야 하므로 같은 식(이동+체류+이동)으로 채운다. 경로가 없으면 체류만 넣고
@@ -295,6 +300,10 @@ def load_day(data_dir: str | Path, service_date: str,
         workers = assign_worker_modes(workers, share)
         if worker_transit is None:
             worker_transit = load_worker_transit(d, {w["base_node"] for w in workers} | {r["home_node"] for r in requests})
+        if extra_places and travel:
+            worker_transit = fill_extra_worker_transit(
+                d, worker_transit, travel, {w["base_node"] for w in workers} | {r["home_node"] for r in requests},
+                extra_places)
         worker_travel = {"transit": worker_transit}
     return DayInstance(service_date=service_date, workers=workers, requests=requests, travel=travel,
                        worker_travel=worker_travel)
@@ -361,6 +370,82 @@ def load_worker_transit(data_dir: str | Path, node_ids: set[str] | None = None) 
     mins = predict(df["car"].to_numpy(), hav, model)
     ok = np.isfinite(mins)
     return {(a, b): round(float(m), 1) for a, b, m in zip(df["a"][ok], df["b"][ok], mins[ok])}
+
+
+def _day_nodes(workers: list[dict], requests: list[dict]) -> set[str]:
+    return ({w["base_node"] for w in workers} | {r["home_node"] for r in requests}
+            | {r["hospital_node"] for r in requests if r.get("hospital_node")})
+
+
+def _place_coords(data_dir: str | Path, extra_places: list[dict]) -> dict[str, tuple[float, float]]:
+    nodes = pd.read_csv(Path(data_dir) / "nodes.csv")
+    pos = {r.node_id: (float(r.lat), float(r.lon)) for r in nodes.itertuples()}
+    for p in extra_places:
+        pos.setdefault(p["node_id"], (float(p["lat"]), float(p["lon"])))
+    return pos
+
+
+def _hav_km(a: tuple[float, float], b: tuple[float, float]) -> float:
+    la1, lo1, la2, lo2 = map(np.radians, (a[0], a[1], b[0], b[1]))
+    h = np.sin((la2 - la1) / 2) ** 2 + np.cos(la1) * np.cos(la2) * np.sin((lo2 - lo1) / 2) ** 2
+    return float(6371.0 * 2 * np.arcsin(np.sqrt(min(max(h, 0.0), 1.0))))
+
+
+def fill_extra_travel(data_dir: str | Path, travel: dict, day_nodes: set[str],
+                      extra_places: list[dict]) -> dict:
+    """새로 등록한 장소가 그날 쓰이면, 그 장소와 그날 다른 노드 사이 빠진 구간을 직선거리 추정으로 채운다.
+
+    estimate_travel 과 같은 식이다. 원래 표(travel)는 바꾸지 않고 새 dict 를 돌려준다(화면 캐시 보호).
+    """
+    from f0.geo import estimated_drive_minutes
+    new_ids = {p["node_id"] for p in extra_places} & day_nodes
+    if not new_ids:
+        return travel
+    pos = _place_coords(data_dir, extra_places)
+    add = {}
+    for a in new_ids:
+        for b in day_nodes:
+            if a == b or b not in pos:
+                continue
+            m = round(float(estimated_drive_minutes(*pos[a], *pos[b])), 1)
+            for key in ((a, b), (b, a)):
+                if key not in travel:
+                    add[key] = m
+    if not add:
+        return travel
+    out = dict(travel)
+    out.update(add)
+    return out
+
+
+def fill_extra_worker_transit(data_dir: str | Path, worker_transit: dict, travel: dict, nodes_used: set[str],
+                              extra_places: list[dict]) -> dict:
+    """새로 등록한 어르신 집과 인력 출발지·다른 집 사이 대중교통 시간을 보정 모형으로 채운다(load_worker_transit 과 같은 식)."""
+    from adapters.worker_transit import load_model, predict
+    new_ids = {p["node_id"] for p in extra_places} & nodes_used
+    if not new_ids:
+        return worker_transit
+    model = load_model(Path(data_dir))
+    if model is None:
+        return worker_transit
+    pos = _place_coords(data_dir, extra_places)
+    add = {}
+    for a in new_ids:
+        for b in nodes_used:
+            if a == b or b not in pos:
+                continue
+            for key in ((a, b), (b, a)):
+                car = travel.get(key)
+                if key in worker_transit or car is None:
+                    continue          # 자동차 시간이 없으면 넣지 않는다(엔진이 '이동시간 없음'으로 다룸)
+                m = predict(car, _hav_km(pos[key[0]], pos[key[1]]), model)
+                if np.isfinite(m):
+                    add[key] = round(float(m), 1)
+    if not add:
+        return worker_transit
+    out = dict(worker_transit)
+    out.update(add)
+    return out
 
 
 def apply_worker_settings(workers: list[dict], service_date: str, profiles: dict, shifts: dict) -> list[dict]:

@@ -92,6 +92,9 @@ CREATE TABLE IF NOT EXISTS experiment_runs(
   experiment_id TEXT PRIMARY KEY, config_json TEXT NOT NULL, input_hash TEXT NOT NULL, engine_version TEXT NOT NULL,
   result_path TEXT NOT NULL, assumptions_path TEXT NOT NULL, n_rows INTEGER NOT NULL, actor TEXT NOT NULL,
   created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS places(
+  node_id TEXT PRIMARY KEY, kind TEXT NOT NULL, item_id TEXT NOT NULL, lat REAL NOT NULL, lon REAL NOT NULL,
+  location_source TEXT NOT NULL, payload_json TEXT NOT NULL, created_at TEXT NOT NULL, actor TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS audit_logs(
   id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT NOT NULL, action TEXT NOT NULL,
   entity_type TEXT NOT NULL, entity_id TEXT NOT NULL, service_date TEXT,
@@ -538,6 +541,40 @@ class Store:
             self._audit(con, actor, "worker:profile", "worker", worker_id, None, before, after,
                         {"before": json.loads(old["payload_json"]) if old else None, "after": profile})
 
+    # ── 새로 등록한 장소(어르신 집·병원) ─────────────────────────────────────
+    # 가상 권역 파일(beneficiaries.csv·hospitals.csv)에 없는 어르신·병원을 담당자가 더한 것.
+    # location_source: 위치를 어떻게 정했는지(dong_center=동 중심 대략 위치 / hira_api=심평원 병원 좌표).
+    PLACE_KINDS = ("beneficiary", "hospital")
+
+    def add_place(self, *, kind: str, item_id: str, node_id: str, lat: float, lon: float,
+                  location_source: str, payload: dict, actor: str) -> None:
+        if kind not in self.PLACE_KINDS:
+            raise ValueError(f"알 수 없는 장소 종류: {kind}")
+        if not actor.strip():
+            raise ValueError("처리자가 필요합니다")
+        lat, lon = float(lat), float(lon)
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            raise ValueError("좌표가 올바르지 않습니다")
+        with self._tx(immediate=True) as con:
+            if con.execute("SELECT 1 FROM places WHERE node_id=?", (node_id,)).fetchone():
+                return                      # 같은 장소를 두 번 넣지 않는다
+            con.execute("INSERT INTO places(node_id, kind, item_id, lat, lon, location_source, payload_json,"
+                        " created_at, actor) VALUES (?,?,?,?,?,?,?,?,?)",
+                        (node_id, kind, item_id, lat, lon, location_source, _dumps(payload), _now(), actor))
+            self._audit(con, actor, f"place:add", kind, item_id, detail={"node_id": node_id,
+                                                                         "location_source": location_source})
+
+    def places(self, kind: str | None = None) -> list[dict]:
+        con = self._connect()
+        try:
+            rows = con.execute("SELECT * FROM places" + (" WHERE kind=?" if kind else "") + " ORDER BY created_at",
+                               (kind,) if kind else ()).fetchall()
+        finally:
+            con.close()
+        return [{"node_id": r["node_id"], "kind": r["kind"], "item_id": r["item_id"], "lat": r["lat"],
+                 "lon": r["lon"], "location_source": r["location_source"], **json.loads(r["payload_json"])}
+                for r in rows]
+
     def worker_profiles(self) -> dict[str, dict]:
         con = self._connect()
         try:
@@ -609,7 +646,8 @@ class Store:
                   for k, v in self.day_shifts(service_date).items()}
         return {"extra_requests": self.ready_requests(service_date),
                 "exclude_ids": sorted(self.cancelled_ids(service_date)),
-                "worker_profiles": profiles, "day_shifts": shifts}
+                "worker_profiles": profiles, "day_shifts": shifts,
+                "extra_places": [{k: p[k] for k in ("node_id", "lat", "lon")} for p in self.places()]}
 
     def confirmed_dates(self, worker_id: str | None = None) -> list[str]:
         con = self._connect()

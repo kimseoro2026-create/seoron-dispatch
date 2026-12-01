@@ -28,7 +28,8 @@ def _config() -> dict:
     cfg = yaml.safe_load((ROOT / "config" / "region.yaml").read_text(encoding="utf-8"))
     c = cfg.get("card_intake") or {}
     return {"arrival_buffer_min": int(c["arrival_buffer_min"]),
-            "high_priority_discharge_days": int(c["high_priority_discharge_days"])}
+            "high_priority_discharge_days": int(c["high_priority_discharge_days"]),
+            "escort_depart_window_min": int(c["escort_depart_window_min"])}
 
 
 def hospital_candidates(name: str, data_dir: str | Path) -> list[dict]:
@@ -42,11 +43,14 @@ def hospital_candidates(name: str, data_dir: str | Path) -> list[dict]:
 
 
 def card_to_request(final: dict, data_dir: str | Path, card_id: str,
-                    confirmed_at: str, hospital_id: str | None = None) -> tuple[dict | None, list[str]]:
+                    confirmed_at: str, hospital_id: str | None = None,
+                    extra_places: list[dict] | None = None) -> tuple[dict | None, list[str]]:
     """확인된 카드 값(final) → (요청 dict, 문제 목록). 문제가 있으면 요청은 None.
 
     hospital_id: 같은 이름 병원이 여러 곳일 때 담당자가 주소를 보고 고른 병원(FR-15). 그 이름의 후보여야 한다.
+    extra_places: 담당자가 새로 등록한 어르신·병원(저장소 places). 가상 권역 파일에 없어도 등록된 것으로 본다.
     """
+    extra_places = extra_places or []
     d = Path(data_dir)
     problems: list[str] = []
     service = final.get("service_type")
@@ -63,7 +67,8 @@ def card_to_request(final: dict, data_dir: str | Path, card_id: str,
         return None, problems
 
     ben = pd.read_csv(d / "beneficiaries.csv", dtype={"beneficiary_id": str})
-    if final["beneficiary_id"] not in set(ben["beneficiary_id"]):
+    ben_ids = set(ben["beneficiary_id"]) | {p["item_id"] for p in extra_places if p["kind"] == "beneficiary"}
+    if final["beneficiary_id"] not in ben_ids:
         problems.append(f"대상자 ID {final['beneficiary_id']}: 등록된 대상자가 아닙니다(집 위치를 알 수 없음)")
 
     lo, hi = to_minutes(final["earliest_start"]), to_minutes(final["latest_start"])
@@ -75,6 +80,9 @@ def card_to_request(final: dict, data_dir: str | Path, card_id: str,
         hospital_id = None
     if service == "hospital_escort":
         hos = pd.read_csv(d / "hospitals.csv", dtype={"hospital_id": str})
+        added = [{"hospital_id": p["item_id"], "name": p.get("name")} for p in extra_places if p["kind"] == "hospital"]
+        if added:
+            hos = pd.concat([hos, pd.DataFrame(added)], ignore_index=True).drop_duplicates("hospital_id")
         match = hos[hos["name"] == str(final["hospital_name"]).strip()]
         if match.empty:
             problems.append(f"병원 이름 '{final['hospital_name']}': 병원 목록에서 같은 이름을 찾지 못했습니다. "

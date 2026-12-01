@@ -24,11 +24,35 @@ def test_reload_only_changed_project_module(tmp_path, monkeypatch):
     os.utime(mod_file, (future, future))
     sys.dont_write_bytecode = True
     try:
-        assert _fresh.reload_stale(tmp_path) == ["fakepkg_fresh.data"]
+        assert _fresh.reload_stale(tmp_path) == ["fakepkg_fresh.data", "fakepkg_fresh"]   # 상위 패키지도
     finally:
         sys.dont_write_bytecode = False
     assert m.load_day(1, extra_requests=[]) == "new"     # 같은 모듈 객체가 새 코드를 쓴다
     assert _fresh.reload_stale(tmp_path) == []           # 또 바뀌기 전까지 다시 읽지 않음
 
     for k in [k for k in sys.modules if k.startswith("fakepkg_fresh")]:
+        del sys.modules[k]
+
+
+def test_parent_package_reexport_gets_new_class(tmp_path, monkeypatch):
+    """store/__init__.py 처럼 하위 모듈의 클래스를 다시 내보내면, 하위 모듈만 바뀌어도 패키지 쪽 이름이 새것이어야 한다."""
+    pkg = tmp_path / "fakestore_fresh"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("from fakestore_fresh.db import Store\n", encoding="utf-8")
+    db = pkg / "db.py"
+    db.write_text("class Store:\n    pass\n", encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.setattr(sys, _fresh._STATE_ATTR, {"baseline": time.time(), "loaded": {}}, raising=False)
+    import fakestore_fresh
+    assert not hasattr(fakestore_fresh.Store, "places")
+    db.write_text("class Store:\n    def places(self):\n        return []\n", encoding="utf-8")
+    future = time.time() + 5
+    os.utime(db, (future, future))
+    sys.dont_write_bytecode = True
+    try:
+        _fresh.reload_stale(tmp_path)
+    finally:
+        sys.dont_write_bytecode = False
+    assert fakestore_fresh.Store().places() == []
+    for k in [k for k in sys.modules if k.startswith("fakestore_fresh")]:
         del sys.modules[k]

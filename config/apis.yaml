@@ -31,6 +31,19 @@ hospitals:               # 건강보험심사평가원_병원정보서비스_병
     lat: "YPos"              # y좌표
   total_count_field: "totalCount"
 
+hospital_search:         # 같은 병원기본목록 API 를 병원 이름으로 찾는다(요청 접수 화면의 '병원 찾기')
+  # yadmNm(병원명) 요청변수는 2026-11-07 플랫폼 상세 화면 요청변수 표에서 확인(docs/STATUS.md).
+  url: "https://api.koreaconnect.kr/01/1/2603101713597416530PDP/HEALTH/B551182/hospInfoServicev2/getHospBasisList"
+  method: "GET"
+  params:
+    pageNo: 1
+    numOfRows: 30        # 화면에 보여 줄 후보 수
+    yadmNm: "{name}"     # 병원명(일부만 적어도 찾음)
+  timeout_sec: 15        # 화면에서 기다리는 호출이라 짧게
+  retries: 1
+  retry_backoff_sec: 2
+  total_count_field: "totalCount"
+
 population:              # 행정안전부_행정동별(통반단위) 성/연령별 주민등록 인구수
   # 2026-11-14 플랫폼 상세 화면에서 확인한 값. 응답은 XML(기본값)로 받아 resultCode 를 확인한다.
   url: "https://api.koreaconnect.kr/01/1/2603101713597416530PDP/DEMRES/1741000/admmSexdAgePpltn/selectAdmmSexdAgePpltn"

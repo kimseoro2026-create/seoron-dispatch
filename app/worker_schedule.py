@@ -45,6 +45,12 @@ def _static():
 
 
 dates, hosp_name, mobility, worker_ids = _static()
+hosp_name, mobility = dict(hosp_name), dict(mobility)
+for _p in store.places():            # 요청 접수에서 새로 등록한 병원·어르신
+    if _p["kind"] == "hospital":
+        hosp_name[_p["item_id"]] = _p.get("name", "병원")
+    else:
+        mobility[_p["item_id"]] = _p.get("mobility")
 dates_with = store.confirmed_dates()
 c1, c2 = st.columns(2)
 date = c1.selectbox("날짜", dates, index=dates.index(dates_with[0]) if dates_with else 0)

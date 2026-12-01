@@ -73,4 +73,17 @@ def reload_stale(root: Path) -> list[str]:
                 continue
             state["loaded"][name] = mtime
             reloaded.append(name)
+    # 하위 모듈만 바뀌어도 상위 패키지(__init__ 의 'from store.db import Store' 등)가 옛 객체를 들고 있으므로
+    # 상위 패키지도 다시 읽는다(깊은 것부터).
+    parents = sorted({".".join(n.split(".")[:i]) for n in reloaded for i in range(1, n.count(".") + 1)} - set(reloaded),
+                     key=lambda x: -x.count("."))
+    for name in parents:
+        mod = sys.modules.get(name)
+        if mod is None:
+            continue
+        try:
+            importlib.reload(mod)
+        except Exception:
+            continue
+        reloaded.append(name)
     return reloaded
