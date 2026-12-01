@@ -168,7 +168,15 @@ class PlatformClient:
             body = resp.content.decode("utf-8")
         except UnicodeDecodeError:
             body = resp.text
-        err = _provider_error(body, content_type)
+        try:
+            err = _provider_error(body, content_type)
+        except ApiCallError as e:
+            # 무엇이 왔는지 알 수 있게 응답 앞부분(키·요청 원문 아님)과 형식을 붙인다. 화면·기록에서 원인 확인용.
+            head = " ".join(body.strip()[:300].split())
+            e.body_head = head.replace(self.api_key, "***") if self.api_key else head   # 혹시 키를 되돌려 보내도 가린다
+            e.content_type = content_type
+            e.status = resp.status_code
+            raise
         if err:
             e = ApiCallError("provider_error", f"{api_name} 공급자 오류 코드={err[0]}: {err[1]}")
             e.provider_code = err[0]

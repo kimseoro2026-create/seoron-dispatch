@@ -42,6 +42,15 @@ def search_hospitals(name: str, client: PlatformClient | None = None) -> SearchR
     except ApiNotConfigured:
         return SearchResult(ok=False, error="병원 검색 API 인증키가 설정되지 않아 찾을 수 없습니다.")
     except ApiCallError as e:
+        if e.kind == "invalid_response":
+            head = getattr(e, "body_head", "")
+            log.warning("hospital_search 응답을 읽을 수 없음 (HTTP %s, %s): %s", getattr(e, "status", None),
+                        getattr(e, "content_type", ""), head)
+            kind = ("안내 웹페이지(HTML)" if head.lower().startswith(("<!doctype", "<html"))
+                    else "빈 응답" if not head else "알 수 없는 글")
+            return SearchResult(ok=False, error=f"병원 검색 API가 결과 대신 {kind}을 보냈습니다"
+                                                f" (형식: {getattr(e, 'content_type', '') or '없음'}, "
+                                                f"앞부분: {head[:80] or '없음'}).")
         msg = {"timeout": "병원 검색 API가 제때 응답하지 않았습니다.",
                "rate_limited": "병원 검색 API 호출이 너무 잦습니다. 잠시 뒤 다시 찾아 주세요.",
                "auth": "병원 검색 API 인증에 실패했습니다.", "forbidden": "병원 검색 API 사용 권한이 없습니다."}

@@ -191,3 +191,17 @@ def test_hospital_search_html_page_is_explained():
 
     r = search_hospitals("방주", client=Html())
     assert not r.ok and "웹페이지" in r.error and r.hospitals == []
+
+
+def test_hospital_search_unreadable_body_shows_what_came():
+    from adapters.hospital_search import search_hospitals
+    from f0.apiclient import ApiCallError
+
+    class Plain:
+        def fetch_body(self, api, **v):
+            e = ApiCallError("invalid_response", "알 수 없는 응답 형식(text/plain)")
+            e.body_head, e.content_type, e.status = "Access Denied", "text/plain", 200
+            raise e
+
+    r = search_hospitals("방주", client=Plain())
+    assert not r.ok and "Access Denied" in r.error and "text/plain" in r.error
