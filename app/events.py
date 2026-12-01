@@ -43,8 +43,8 @@ def _mins(t: dt.time) -> int:
 
 @st.cache_data(show_spinner=False)
 def _dates() -> list[str]:
-    from planner.data import service_dates
-    return service_dates(DATA)
+    from planner.data import operating_dates
+    return operating_dates(DATA)
 
 
 def _instance(date: str):

@@ -113,8 +113,8 @@ def _day_requests(day: str, inputs_json: str) -> list[tuple[str, str]]:
 
 @st.cache_data(show_spinner=False)
 def _dates():
-    from planner.data import service_dates
-    return service_dates(ROOT / "data" / "processed")
+    from planner.data import operating_dates
+    return operating_dates(ROOT / "data" / "processed")
 
 
 @st.cache_data(show_spinner=False)
@@ -297,6 +297,14 @@ def _compute(day: str, a: str, plan_exclude: list[str] | tuple = ()) -> dict:
     return dict(inst=inst, assignments=assignments, unassigned=unassigned,
                 timelines=timelines, rep=rep, run_id=run_id, meta=meta, usable=usable)
 
+
+if not _day_reqs:
+    # 가상 요청이 없는 운영일(실험 기간 뒤)에 아직 넣은 요청도 없으면 계산하지 않는다.
+    # 빈 계산을 '해 없음'(실패)처럼 보이지 않게 한다.
+    st.subheader(f"① {date}")
+    st.info(f"**{date}**에는 아직 들어온 요청이 없습니다. 왼쪽 메뉴 **요청 접수**에서 이 날 요청을 넣으면 "
+            "여기서 누구에게 맡길지 계산합니다.")
+    st.stop()
 
 results = {}
 for a in selected:

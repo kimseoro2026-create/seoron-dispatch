@@ -71,7 +71,10 @@ def _hhmm(t: dt.time | None) -> str | None:
 
 store = Store()
 base = _base_requests()
-d_min, d_max = dt.date.fromisoformat(base["service_date"].min()), dt.date.fromisoformat(base["service_date"].max())
+from planner.data import operating_dates  # noqa: E402
+
+open_days = set(operating_dates(DATA))              # 고를 수 있는 운영일(평일, config operations.last_date 까지)
+d_min, d_max = dt.date.fromisoformat(min(open_days)), dt.date.fromisoformat(max(open_days))
 ben = _beneficiaries()
 hos = _hospitals()
 cfg = _config()
@@ -138,7 +141,10 @@ escort = service == "hospital_escort"
 # ── ③ 날짜 ───────────────────────────────────────────────────────────────
 st.markdown("#### ③ 언제")
 day = st.date_input("날짜", value=None, min_value=d_min, max_value=d_max, key=k("day"), format="YYYY-MM-DD",
-                    help=f"달력을 눌러 고르세요. 가상 실험 기간({d_min}~{d_max}) 안에서만 고를 수 있어요.")
+                    help=f"달력을 눌러 고르세요. {d_min}~{d_max} 사이 평일을 고를 수 있어요.")
+if day is not None and day.isoformat() not in open_days:
+    st.error(f"{day.isoformat()}({'월화수목금토일'[day.weekday()]})은 운영하지 않는 날입니다. 평일을 골라 주세요.")
+    day = None
 
 # ── ④ 시간 ───────────────────────────────────────────────────────────────
 st.markdown("#### ④ 몇 시에")

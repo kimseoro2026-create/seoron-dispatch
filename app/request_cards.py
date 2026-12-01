@@ -57,12 +57,12 @@ SERVICE_EN = {v: k for k, v in SERVICE_KO.items()}
 
 
 @st.cache_data
-def _service_date_range() -> tuple[str, str] | None:
-    p = ROOT / "data" / "processed" / "requests.csv"
-    if not p.exists():
-        return None
-    d = pd.read_csv(p, usecols=["service_date"])["service_date"]
-    return d.min(), d.max()
+def _open_days() -> list[str]:
+    """배정·승인에서 고를 수 있는 운영일(planner.data.operating_dates)."""
+    if not (ROOT / "data" / "processed" / "requests.csv").exists():
+        return []
+    from planner.data import operating_dates
+    return operating_dates(ROOT / "data" / "processed")
 
 
 @st.cache_data
@@ -331,9 +331,9 @@ with right:
         rid = last["request_id"]
         req = next((r for r in store.ready_requests() if r["request_id"] == rid), None) if rid else None
         if req is not None:
-            dates = _service_date_range()
-            if dates and not (dates[0] <= req["service_date"] <= dates[1]):
-                st.warning(f"서비스일 {req['service_date']}은 가상 실험 기간({dates[0]}~{dates[1]}) 밖이라 "
+            days = _open_days()
+            if days and req["service_date"] not in days:
+                st.warning(f"서비스일 {req['service_date']}은 운영일({days[0]}~{days[-1]} 평일)이 아니라 "
                            "'배정·승인'에서 고를 수 없습니다.")
             else:
                 st.info(f"**{req['request_id']}** 요청이 배정 계산에 들어갔습니다. 왼쪽 메뉴 '**배정·승인**'에서 "

@@ -54,8 +54,8 @@ def _base_workers() -> pd.DataFrame:
 
 @st.cache_data(show_spinner=False)
 def _dates() -> list[str]:
-    from planner.data import service_dates
-    return service_dates(DATA)
+    from planner.data import operating_dates
+    return operating_dates(DATA)
 
 
 def _profile_of(row, profiles: dict) -> dict:

@@ -569,5 +569,29 @@ def _priority_reason(r) -> str | None:
 
 
 def service_dates(data_dir: str | Path) -> list[str]:
+    """가상 요청이 있는 실험 날짜. 실험·효과 계산은 이것만 쓴다."""
     df = pd.read_csv(Path(data_dir) / "requests.csv", usecols=["service_date"])
     return sorted(df["service_date"].unique().tolist())
+
+
+def operating_dates(data_dir: str | Path) -> list[str]:
+    """화면에서 고를 수 있는 운영 날짜: 실험 날짜 + 그 뒤 config operations.last_date 까지(평일만이면 평일).
+
+    늘어난 날짜에는 가상 요청이 없고, 담당자가 넣은 요청만 계산된다.
+    """
+    import datetime as _dt
+
+    import yaml
+    base = service_dates(data_dir)
+    p = Path(__file__).resolve().parent.parent / "config" / "region.yaml"
+    ops = ((yaml.safe_load(p.read_text(encoding="utf-8")) or {}).get("operations") or {}) if p.exists() else {}
+    if not ops.get("last_date") or not base:
+        return base
+    last = _dt.date.fromisoformat(str(ops["last_date"]))
+    d = _dt.date.fromisoformat(base[-1]) + _dt.timedelta(days=1)
+    out = list(base)
+    while d <= last:
+        if not ops.get("weekdays_only", True) or d.weekday() < 5:
+            out.append(d.isoformat())
+        d += _dt.timedelta(days=1)
+    return out

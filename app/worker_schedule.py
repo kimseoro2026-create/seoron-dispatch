@@ -35,12 +35,12 @@ def _hhmm(m) -> str:
 
 @st.cache_data(show_spinner=False)
 def _static():
-    from planner.data import service_dates
+    from planner.data import operating_dates
     hos = pd.read_csv(DATA / "hospitals.csv", dtype={"hospital_id": str}) if (DATA / "hospitals.csv").exists() \
         else pd.read_csv(ROOT / "data" / "raw" / "hospitals.csv", dtype={"hospital_id": str})
     ben = pd.read_csv(DATA / "beneficiaries.csv", dtype={"beneficiary_id": str})
     wk = pd.read_csv(DATA / "workers.csv", dtype={"worker_id": str})
-    return (service_dates(DATA), dict(zip(hos["hospital_id"], hos["name"])),
+    return (operating_dates(DATA), dict(zip(hos["hospital_id"], hos["name"])),
             dict(zip(ben["beneficiary_id"], ben["mobility"])), list(wk["worker_id"]))
 
 
