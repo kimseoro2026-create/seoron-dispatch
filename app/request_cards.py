@@ -35,7 +35,12 @@ VARIANT_LABEL = {
     "freeform": "양식 없는 메모",
 }
 ACTIONS = ("확인 완료", "보류", "취소")
+# 현장 체험에서 보여 줄 연습용 예시(쉬운 이름)
+PRACTICE = [("E01", "연습 ① 병원동행 메모"), ("H01", "연습 ② 가사지원 메모"), ("H03", "연습 ③ 시간이 빠진 메모")]
 
+from app._auth import field_mode  # noqa: E402
+
+FIELD = field_mode()
 if not globals().get("EMBEDDED"):
     st.title("요청 카드 검토")
 st.caption("전화·상담 메모를 배정에 필요한 항목(요청 카드)으로 정리합니다. AI는 정리만 하고, **확인은 담당자가 합니다.** "
@@ -44,7 +49,7 @@ st.markdown(
     "<div style='display:flex;gap:8px;flex-wrap:wrap;margin:4px 0 12px;font-size:0.9rem;'>"
     + "".join(f"<div style='flex:1;min-width:180px;border:1px solid rgba(128,128,128,.35);border-radius:8px;"
               f"padding:8px 12px;'><b>{n}</b> {t}</div>"
-              for n, t in [("①", "메모를 고릅니다"), ("②", "AI가 정리한 카드를 원문과 비교해 확인합니다"),
+              for n, t in [("①", "메모를 붙여넣고 ‘정리하기’를 누릅니다" if FIELD else "메모를 고릅니다"), ("②", "AI가 정리한 카드를 원문과 비교해 확인합니다"),
                            ("③", "‘확인 완료’를 누르면 배정 대상이 됩니다")])
     + "</div>", unsafe_allow_html=True)
 SERVICE_KO = {"hospital_escort": "병원동행", "household_support": "가사지원"}
@@ -92,38 +97,53 @@ saved_models = _cached_models(_n_cache_files())
 options = [(f"AI 정리 · 저장된 결과" + (f" ({m})" if len(saved_models) > 1 else ""), "llm", m, False)
            for m in saved_models]
 options.append(("규칙으로 정리 (비교용 모의)", "rules", None, False))
-from app._auth import field_mode  # noqa: E402
-
-if cfg and not field_mode():      # 현장 체험에서는 외부 AI 호출을 숨긴다(저장된 결과·규칙만)
+if cfg and not FIELD:      # 현장 체험에서는 외부 AI 호출을 숨긴다(저장된 결과·규칙만)
     options.append(("AI 정리 · 지금 새로 호출", "llm", cfg.model, True))
 
-with st.sidebar:
-    st.header("정리 방식")
-    pick = st.radio("방식", range(len(options)), format_func=lambda i: options[i][0],
-                    label_visibility="collapsed")
-    _, method, model, allow_live = options[pick]
-    if method == "rules":
-        st.info("미리 정한 규칙으로 뽑은 **모의 결과**입니다. AI 결과와 비교하려고 둡니다.")
-    elif allow_live:
-        st.warning("새로 호출하면 AI 사용량을 씁니다. 같은 메모는 저장된 결과를 다시 씁니다.")
-    else:
-        st.caption(f"미리 AI({model})로 정리해 저장해 둔 결과입니다. 키 없이도 볼 수 있습니다.")
+if FIELD:
+    # 현장 체험: 방식 고르기를 숨긴다. 저장된 AI 결과가 있으면 쓰고, 없으면 규칙 정리로 바꾼다(화면에 밝힌다).
+    _, method, model, allow_live = options[0]
+else:
+    with st.sidebar:
+        st.header("정리 방식")
+        pick = st.radio("방식", range(len(options)), format_func=lambda i: options[i][0],
+                        label_visibility="collapsed")
+        _, method, model, allow_live = options[pick]
+        if method == "rules":
+            st.info("미리 정한 규칙으로 뽑은 **모의 결과**입니다. AI 결과와 비교하려고 둡니다.")
+        elif allow_live:
+            st.warning("새로 호출하면 AI 사용량을 씁니다. 같은 메모는 저장된 결과를 다시 씁니다.")
+        else:
+            st.caption(f"미리 AI({model})로 정리해 저장해 둔 결과입니다. 키 없이도 볼 수 있습니다.")
 
 # ── 메모 고르기 ───────────────────────────────────────────────────────────
 cases = _cases()
-labels = [f"{c['case_id']} · {VARIANT_LABEL.get(c['variant'], c['variant'])}" for c in cases]
-col_pick, col_free = st.columns([2, 1])
-with col_pick:
-    idx = st.selectbox("예시 메모", range(len(cases) + 1),
-                       format_func=lambda i: labels[i] if i < len(cases) else "직접 입력")
-case = cases[idx] if idx < len(cases) else None
+if FIELD:
+    # 현장 체험: 붙여넣기를 먼저 두고, 예시는 연습용 3개만 쉬운 이름으로 보여 준다.
+    practice = [(cid, lab) for cid, lab in PRACTICE if any(c["case_id"] == cid for c in cases)]
+    choice = st.radio("메모", ["붙여넣기"] + [lab for _, lab in practice], horizontal=True,
+                      label_visibility="collapsed", key="memo_choice")
+    pid = next((cid for cid, lab in practice if lab == choice), None)
+    case = next((c for c in cases if c["case_id"] == pid), None)
+else:
+    labels = [f"{c['case_id']} · {VARIANT_LABEL.get(c['variant'], c['variant'])}" for c in cases]
+    col_pick, col_free = st.columns([2, 1])
+    with col_pick:
+        idx = st.selectbox("예시 메모", range(len(cases) + 1),
+                           format_func=lambda i: labels[i] if i < len(cases) else "직접 입력")
+    case = cases[idx] if idx < len(cases) else None
 if case is None:
     text = st.text_area("상담 메모를 붙여넣으세요 (가상 내용만)", height=180,
                         placeholder="[상담 메모] 접수 2026-11-10 10:00\n대상자 B0001 어르신 가사지원 요청. ...")
 else:
+    if FIELD:
+        st.caption("연습용 가상 메모입니다. 아래에서 정리된 결과를 원문과 비교해 보세요.")
     text = case["text"]
 
 if not text.strip():
+    if FIELD:
+        st.info("메모를 붙여넣고 **정리하기**를 누르면, 배정에 필요한 칸으로 나눠 보여 줍니다. "
+                "처음이면 위의 ‘연습’ 메모부터 눌러 보세요. 메모가 없으면 ‘새 요청 넣기’ 양식이 더 빠릅니다.")
     st.stop()
 
 key = f"{method}|{model}|{llm.sha256(text)}"
@@ -137,9 +157,19 @@ if key not in results:
         else:
             st.info("‘AI로 정리하기’를 누르면 정리합니다(저장된 결과가 있으면 그것을 씁니다).")
             st.stop()
+    elif FIELD and case is None and not st.button("정리하기", type="primary"):
+        st.stop()
     else:
-        results[key] = extract_card(text, method, model=model, allow_live=False, cache_dir=CACHE_DIR)
+        r = extract_card(text, method, model=model, allow_live=False, cache_dir=CACHE_DIR)
+        if FIELD and r.status == "llm_error":
+            # 새 메모는 저장된 AI 결과가 없다. 실패를 숨기지 않고, 규칙 정리(모의)로 바꾼 것을 밝힌다.
+            r = extract_card(text, "rules")
+            st.session_state[f"fallback|{key}"] = True
+        results[key] = r
 res = results[key]
+if st.session_state.get(f"fallback|{key}"):
+    st.caption("이 메모는 미리 저장된 AI 결과가 없어 **규칙으로 정리**했습니다(모의). "
+               "정해진 양식과 다르게 쓴 메모는 빈칸이 남을 수 있어요. 빈칸은 ‘고칠 값’에 직접 적어 주세요.")
 
 # ── 결과 상단 상태 ────────────────────────────────────────────────────────
 status_text = {
@@ -251,7 +281,8 @@ with right:
     with c1:
         action = st.radio("처리", ACTIONS, horizontal=False)
     with c2:
-        reviewer = st.text_input("처리자", placeholder="담당자 이름 또는 ID")
+        from app._auth import current_user
+        reviewer = st.text_input("처리자", value=current_user() or "", placeholder="담당자 이름 또는 ID")
         reason = st.text_input("사유 (보류·취소 시 필수)")
     from store import Store
     store = Store()                       # 처리 기록은 파일 DB 에 남는다(새로고침·다른 화면에서도 유지)
@@ -314,11 +345,14 @@ with right:
                                             "처리자": h["reviewer"], "사유": h["reason"]} for h in hist]),
                              hide_index=True, width="stretch")
         _ops = store.review_ops_summary()
-        if _ops["cards"]:
+        if _ops["cards"] and not FIELD:
             st.caption(f"검토 조작 수(사용성 기록): 확인 완료한 요청 {_ops['cards']}건, 1건당 평균 {_ops['avg']}회"
                        f"(최대 {_ops['max']}회). 고친 값·확인 체크·병원 고르기·'처리 적용' 누른 횟수를 셉니다.")
         st.caption("처리 기록은 이 앱의 저장소에 남아 새로고침해도 유지됩니다. "
                    "배포 화면은 앱을 다시 켜면 처음 상태로 돌아갑니다(가상 데이터 시연용).")
+
+if FIELD:
+    st.stop()             # 현장 체험에서는 평가용 정답 비교·정확도 표를 숨긴다(심사·개발용)
 
 if case is not None:
     with st.expander("정답과 비교 (평가용 정답 세트)"):
