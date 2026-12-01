@@ -10,7 +10,12 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from f0.apiclient import ApiCallError, ApiNotConfigured, PlatformClient, load_api_config
+import logging
+import xml.etree.ElementTree as ET
+
+from f0.apiclient import ApiCallError, ApiNotConfigured, PlatformClient, load_api_config, parse_response
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -33,7 +38,7 @@ def search_hospitals(name: str, client: PlatformClient | None = None) -> SearchR
         cfg = load_api_config()
         fm = cfg["hospitals"]["field_map"]
         client = client or PlatformClient(config=cfg)
-        items, total = client.call("hospital_search", name=name)
+        body = client.fetch_body("hospital_search", name=name)
     except ApiNotConfigured:
         return SearchResult(ok=False, error="병원 검색 API 인증키가 설정되지 않아 찾을 수 없습니다.")
     except ApiCallError as e:
@@ -41,6 +46,20 @@ def search_hospitals(name: str, client: PlatformClient | None = None) -> SearchR
                "rate_limited": "병원 검색 API 호출이 너무 잦습니다. 잠시 뒤 다시 찾아 주세요.",
                "auth": "병원 검색 API 인증에 실패했습니다.", "forbidden": "병원 검색 API 사용 권한이 없습니다."}
         return SearchResult(ok=False, error=msg.get(e.kind, f"병원 검색 API 호출에 실패했습니다({e.kind})."))
+    head = " ".join(body.strip()[:300].split())
+    try:
+        if head.lower().startswith(("<!doctype", "<html")):
+            raise ValueError("html")
+        items, total = parse_response(body, cfg["hospital_search"].get("total_count_field"))
+        if total is None:                 # 정상 응답에는 전체 건수가 있다(결과 0건이면 0). 없으면 다른 것이 온 것
+            raise ValueError("no total")
+    except (ValueError, ET.ParseError):
+        # 무엇이 왔는지 서버 기록에만 남긴다(앞부분만, 키는 응답에 없다). 화면에는 쉬운 설명.
+        log.warning("hospital_search 응답을 읽을 수 없음: %s", head)
+        if head.lower().startswith(("<!doctype", "<html")):
+            return SearchResult(ok=False, error="병원 검색 API가 결과 대신 안내 웹페이지를 보냈습니다. "
+                                                "이 서버의 접속을 플랫폼이 막았을 수 있습니다(서버 기록 확인 필요).")
+        return SearchResult(ok=False, error="병원 검색 API 응답을 읽을 수 없습니다(서버 기록 확인 필요).")
     out = []
     for it in items:
         try:

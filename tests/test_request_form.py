@@ -159,10 +159,13 @@ def test_hospital_search_parses_and_drops_rows_without_coords():
     from adapters.hospital_search import search_hospitals
 
     class Fake:
-        def call(self, api, **v):
+        def fetch_body(self, api, **v):
             assert api == "hospital_search" and v == {"name": "방주"}
-            return ([{"ykiho": "A1", "yadmNm": "방주의원", "clCdNm": "의원", "addr": "주소1", "XPos": "127.1", "YPos": "37.2"},
-                     {"ykiho": "A2", "yadmNm": "좌표없음의원", "clCdNm": "의원", "addr": "주소2"}], 2)
+            return ("<response><body><totalCount>2</totalCount><items>"
+                    "<item><ykiho>A1</ykiho><yadmNm>방주의원</yadmNm><clCdNm>의원</clCdNm><addr>주소1</addr>"
+                    "<XPos>127.1</XPos><YPos>37.2</YPos></item>"
+                    "<item><ykiho>A2</ykiho><yadmNm>좌표없음의원</yadmNm><clCdNm>의원</clCdNm><addr>주소2</addr></item>"
+                    "</items></body></response>")
 
     r = search_hospitals("방주", client=Fake())
     assert r.ok and r.total == 2 and [h["hospital_id"] for h in r.hospitals] == ["A1"]
@@ -177,3 +180,14 @@ def test_hospital_search_without_key_says_so(monkeypatch):
     monkeypatch.setattr(dotenv, "load_dotenv", lambda *a, **k: False)   # 실제 .env 키로 호출하지 않게
     r = search_hospitals("방주")
     assert not r.ok and "인증키" in r.error and r.hospitals == []
+
+
+def test_hospital_search_html_page_is_explained():
+    from adapters.hospital_search import search_hospitals
+
+    class Html:
+        def fetch_body(self, api, **v):
+            return "<!DOCTYPE html><html><body>접근이 차단되었습니다</body></html>"
+
+    r = search_hospitals("방주", client=Html())
+    assert not r.ok and "웹페이지" in r.error and r.hospitals == []
