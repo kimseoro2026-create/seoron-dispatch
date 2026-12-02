@@ -32,11 +32,11 @@ _store = Store()
 
 
 st.title("배정·승인")
-st.caption("고른 날짜의 요청을 세 방식으로 배정해 비교하고, 담당자가 배정안을 승인합니다. "
-           "여러 날 평균 효과는 '효과 요약'에서 봅니다.")
+st.caption("고른 날짜의 요청을 AI가 인력에게 나눠 맡기는 안을 만들고, 담당자가 확인해 승인합니다. "
+           "위에서 아래로 ① 결과 보기 → ② 일정 확인 → ③ 승인 순서로 쓰면 됩니다.")
 st.markdown(
     "<div style='display:flex;gap:6px;flex-wrap:wrap;font-size:0.85rem;margin:2px 0 10px;'>"
-    "<span style='padding:2px 10px;border:1px solid rgba(128,128,128,.4);border-radius:6px;'>① 계산 — 세 방식 결과</span>"
+    "<span style='padding:2px 10px;border:1px solid rgba(128,128,128,.4);border-radius:6px;'>① 결과 — AI 배정안</span>"
     "<span style='padding:2px 10px;border:1px solid rgba(128,128,128,.4);border-radius:6px;'>② 확인 — 일정·못 맡은 요청</span>"
     "<span style='padding:2px 10px;border:1px solid rgba(128,128,128,.4);border-radius:6px;'>③ 승인 — 담당자 확정</span>"
     "</div>", unsafe_allow_html=True)
@@ -205,14 +205,10 @@ with st.sidebar:
     if st.session_state.get("dc_date") not in dates:
         st.session_state.pop("dc_date", None)
     date = st.selectbox("날짜", dates, key="dc_date", help="오늘부터 고를 수 있어요. 지난 날짜는 보이지 않습니다.")
+    # 담당자에게는 AI 배정안 하나를 보여 준다(12/02 사용자: 세 방법이 왜 보이는지 모르겠다).
+    # 기존 방식 두 가지는 '전화 온 순서였다면' 비교 한 줄과 접힌 비교에만 쓰려고 함께 계산한다.
     algos = ["신청순", "근거리", "AI 최적화"]
-    selected = st.multiselect("비교할 방식", algos, default=algos,
-                              help="신청순: 먼저 신청한 요청부터 배정(기존 방식)  \n"
-                                   "근거리: 급한 요청부터 가장 가까운 인력에게(기존 방식)  \n"
-                                   "AI 최적화: 근무·휴게·자격·병원 예약을 모두 지키면서 더 많은 요청을 배정")
-    if not selected:
-        st.warning("방식을 하나 이상 선택하세요.")
-        st.stop()
+    selected = algos
 
     # FR-20 요청 집합 선택: 이번 계산에 넣을 요청을 고른다(취소가 아니라 계산 범위만 바꾼다). 확정된 요청은 뺄 수 없다.
     with st.expander("계산할 요청 고르기", expanded=False):
@@ -369,11 +365,9 @@ if results:
             "계산 상태": STATUS_KO.get(d["meta"]["status"], d["meta"]["status"]),
         })
 
-    st.subheader(f"① {date} 계산 결과")
-    st.caption("같은 요청·같은 인력으로 세 가지 방법을 계산해 봤습니다. "
-               "**신청순**은 먼저 신청한 분부터, **근거리**는 급한 요청부터 가까운 인력에게, "
-               "**AI 최적화**는 인력 전체의 하루 동선을 한꺼번에 따져 배정합니다. "
-               "숫자가 클수록 더 많은 어르신이 제때 돌봄을 받습니다. 보기만 하면 되고, 고를 것은 ③에서 고릅니다.")
+    st.subheader(f"① {date} AI 배정 결과")
+    st.caption("AI가 근무시간·점심 휴게·자격·병원 예약 시각을 모두 지키면서 짠 이 날의 배정안입니다. "
+               "아래 ②에서 누가 언제 어디로 가는지 확인하고, ③에서 승인하면 확정됩니다.")
     if day_cards:
         # 담당자가 직접 넣은 요청이 계산에 들어갔는지, 누가 맡는지를 맨 위에서 바로 보여 준다(12/02 사용자 확인 요청).
         from f0.names import synthetic_name
@@ -409,43 +403,57 @@ if results:
         st.info(f"'계산할 요청 고르기'에서 **{len(plan_exclude)}건**을 이번 계산에서 뺐습니다(취소가 아닙니다).")
     n_locked = len(_store.confirmed(date))
     if n_locked:
-        st.info(f"이미 확정된 **{n_locked}건**은 인력·도착 시각을 그대로 두고(잠금) 나머지 요청만 세 방식으로 계산했습니다.")
+        st.info(f"이미 확정된 **{n_locked}건**은 인력·도착 시각을 그대로 두고(잠금) 나머지 요청만 다시 계산했습니다.")
     for a, d in results.items():
         if not d["usable"]:
             st.error(f"{a}: {STATUS_KO.get(d['meta']['status'], d['meta']['status'])} — 계산에서 해를 찾지 못했습니다. "
                      "'미배정 0건'이 아닙니다. 이 결과는 배정안으로 쓰지 않고, 이전 계획(확정 일정)은 그대로 유지됩니다.")
-    st.caption("제때 돌봄받은 어르신 수 (같은 분이 2건을 받아도 1명)")
-    cols = st.columns(len(results))
+    AI = "AI 최적화"
     base = "신청순" if "신청순" in served_n else None
-    for col, a in zip(cols, results):
-        n, tot = served_n[a]
-        delta = None if base is None or a == base else f"{n - served_n[base][0]:+d}명 (신청순 대비)"
-        col.metric(a, f"{n}명", delta=delta,
-                   help=f"요청이 있던 어르신 {tot}명 중. 같은 분이 2건을 받아도 1명으로 셉니다.")
-    if base and "AI 최적화" in served_n:
-        diff = served_n["AI 최적화"][0] - served_n[base][0]
-        if diff > 0:
-            st.success(f"같은 인력으로 AI 최적화가 신청순보다 **어르신 {diff}명을 더** 제때 돌봤습니다.")
-        elif diff == 0:
-            st.info("이 날은 AI 최적화와 신청순이 돌본 어르신 수가 같습니다.")
-        else:
-            st.warning(f"이 날은 AI 최적화가 신청순보다 {-diff}명 적습니다. "
-                       "높은 우선순위(퇴원 직후 등) 요청을 먼저 배정한 결과일 수 있습니다.")
+    ai_ok = AI in results and results[AI]["usable"] and not results[AI]["rep"].violations
+    if ai_ok:
+        _d = results[AI]
+        n_ai, tot_ai = served_n[AI]
+        c1, c2, c3 = st.columns(3)
+        c1.metric("제때 돌봄받는 어르신", f"{n_ai}명",
+                  help=f"요청이 있던 어르신 {tot_ai}명 중. 같은 분이 2건을 받아도 1명으로 셉니다.")
+        c2.metric("맡은 요청", f"{len(_d['assignments'])}건", help=f"이 날 요청 {len(_d['inst'].requests)}건 중")
+        c3.metric("못 맡은 요청", f"{len(_d['unassigned'])}건", help="이유는 아래 ② 맨 아래 목록에서 봅니다.")
+        if base:
+            n_b = served_n[base][0]
+            diff = n_ai - n_b
+            if diff > 0:
+                st.success(f"전화 온 순서대로 배정했다면 **{n_b}명** → AI 배정 **{n_ai}명**. "
+                           f"같은 인력으로 어르신 **{diff}명을 더** 제때 돌봅니다.")
+            elif diff == 0:
+                st.info(f"이 날은 전화 온 순서대로 배정해도 돌보는 어르신 수가 같습니다({n_ai}명).")
+            else:
+                st.warning(f"이 날은 전화 온 순서대로 배정할 때보다 {-diff}명 적습니다({n_b}명 → {n_ai}명). "
+                           "퇴원 직후 등 급한 요청을 먼저 배정한 결과일 수 있습니다.")
+            from simulator.report import load_cost_config, travel_saving_text
+            _ts = travel_saving_text(travel_n[base] - travel_n[AI], load_cost_config(ROOT), "AI 배정은 전화 온 순서")
+            if _ts:
+                st.caption(_ts)
+        st.caption("✅ 근무시간·점심 휴게·자격·병원 예약 시각을 모두 지켰습니다(위반 0건). 별도 검사기로 다시 확인했습니다.")
+    elif AI in results:
+        st.error("AI 배정안을 쓸 수 없습니다. 아래 '다른 방법과 비교해 보기'에서 다른 방법의 결과를 볼 수 있습니다.")
 
-    if base and "AI 최적화" in travel_n and results["AI 최적화"]["usable"]:
-        from simulator.report import load_cost_config, travel_saving_text
-        _ts = travel_saving_text(travel_n[base] - travel_n["AI 최적화"], load_cost_config(ROOT), "AI 최적화가 신청순")
-        if _ts:
-            st.caption(_ts)
-
-    with st.expander("방식별 자세히 보기", expanded=False):
+    with st.expander("다른 방법과 비교해 보기 (효과 확인용 · 평소에는 안 보셔도 됩니다)", expanded=not ai_ok):
+        st.caption("같은 요청·같은 인력으로 기존 방식 두 가지도 계산해 AI와 견줘 본 것입니다. "
+                   "**신청순**은 전화 온 순서대로, **근거리**는 급한 요청부터 가장 가까운 인력에게 맡기는 방식입니다. "
+                   "여러 날의 평균은 '효과 요약' 화면에서 봅니다.")
+        cols = st.columns(len(results))
+        for col, a in zip(cols, results):
+            n, tot = served_n[a]
+            delta = None if base is None or a == base else f"{n - served_n[base][0]:+d}명 (신청순 대비)"
+            col.metric(a, f"{n}명", delta=delta,
+                       help=f"제때 돌봄받은 어르신. 요청이 있던 {tot}명 중, 같은 분이 2건을 받아도 1명으로 셉니다.")
         st.dataframe(pd.DataFrame(rows).set_index("방식"), width="stretch")
         st.caption("규칙 위반 = 근무시간·휴게·자격·병원 예약 시각을 어긴 건수. 모든 배정은 별도 검증기로 다시 검사합니다.")
-
-    if any(r["rep"].violations for r in results.values()):
-        st.warning("⚠️ 규칙 위반이 있는 방식은 배정안으로 사용할 수 없습니다.")
-    else:
-        st.caption("✅ 모든 방식이 근무시간·휴게·자격·병원 예약 시각을 지켰습니다(위반 0건).")
+        if any(r["rep"].violations for r in results.values()):
+            st.warning("⚠️ 규칙 위반이 있는 방식은 배정안으로 사용할 수 없습니다.")
+        else:
+            st.caption("✅ 세 방법 모두 규칙을 지켰습니다(위반 0건).")
 
 
 # ── 인력별 하루 일정 ─────────────────────────────────────────────────────
@@ -584,57 +592,69 @@ def _unassigned_rows(d: dict) -> list[dict]:
     return rows
 
 
+def _render_day(a: str) -> None:
+    """한 방식의 인력별 하루 일정·못 맡은 요청."""
+    d = results[a]
+    assigned_wids = {x["worker_id"] for x in d["assignments"]}
+    workers_map = {w["worker_id"]: w for w in d["inst"].workers}
+    busy = [wid for wid in workers_map if wid in assigned_wids]
+    show_all = st.toggle("모든 인력 보기", value=False, key=f"all_{a}",
+                         help="기본은 배정이 있는 인력 8명만 보여줍니다.")
+    show_wids = busy if show_all else busy[:8]
+
+    legend = "　".join(
+        f'<span style="display:inline-block;width:14px;height:14px;background:{PALETTE[k]};'
+        f'border-radius:3px;vertical-align:middle;"></span> {k}' for k in KINDS)
+    st.markdown(f'<div style="font-size:0.85rem;margin-bottom:8px;">{legend}</div>',
+                unsafe_allow_html=True)
+    if show_wids:
+        w0 = workers_map[show_wids[0]]
+        html_rows = _hour_ticks(int(w0["shift_start_min"]), int(w0["shift_end_min"]))
+        html_rows += "".join(_timeline_html(wid, workers_map[wid], d["timelines"]) for wid in show_wids)
+        st.markdown(html_rows, unsafe_allow_html=True)
+    if not show_all and len(busy) > len(show_wids):
+        st.caption(f"배정이 있는 인력 {len(busy)}명 중 {len(show_wids)}명만 보여줍니다. "
+                   "'모든 인력 보기'를 켜면 다 보입니다.")
+
+    with st.expander("일정을 표로 보기"):
+        rows_t = [{"인력": wid, "시작": _hhmm(sa), "끝": _hhmm(sb), "하는 일": kind, "요청": text}
+                  for wid in show_wids
+                  for sa, sb, kind, text in _segments(wid, workers_map[wid], d["timelines"])
+                  if kind != "빈 시간"]
+        st.dataframe(pd.DataFrame(rows_t), width="stretch", hide_index=True)
+
+    if d["unassigned"]:
+        urows = _unassigned_rows(d)
+        st.markdown(f"**못 맡은 요청 {len(urows)}건**")
+        st.dataframe(pd.DataFrame(urows), width="stretch", hide_index=True)
+        st.caption("'쉬운 설명'은 빈 일정의 자격 인력에게 다시 넣어 본 진단입니다. "
+                   "'엔진 사유'는 배정 엔진이 남긴 기록입니다.")
+    else:
+        st.success("못 맡은 요청이 없습니다.")
+
+    if d["rep"].violations:
+        st.error("**규칙 위반 — 이 배정안은 사용할 수 없습니다.**")
+        vdf = pd.DataFrame([v.as_dict() for v in d["rep"].violations])
+        st.dataframe(vdf, width="stretch", hide_index=True)
+
+
 tab_names = sorted(results.keys(), key=lambda k: k != "AI 최적화")  # AI 최적화 일정을 먼저 보여준다
 if tab_names:
     st.subheader("② 인력별 하루 일정과 못 맡은 요청")
     st.caption("막대 한 줄이 인력 한 명의 하루입니다. 막대에 마우스를 올리면 시각과 요청 번호가 보입니다. "
-               "위의 탭(AI 최적화 / 신청순 / 근거리)을 눌러 방법마다 일정이 어떻게 다른지 비교해 보세요. "
                "검은 칸은 빈 시간이라 요청을 더 받을 수 있는 여유입니다. 맨 아래에서 못 맡은 요청과 그 이유를 볼 수 있습니다.")
-    tabs = st.tabs(tab_names)
-    for tab, a in zip(tabs, tab_names):
-        with tab:
-            d = results[a]
-            assigned_wids = {x["worker_id"] for x in d["assignments"]}
-            workers_map = {w["worker_id"]: w for w in d["inst"].workers}
-            busy = [wid for wid in workers_map if wid in assigned_wids]
-            show_all = st.toggle("모든 인력 보기", value=False, key=f"all_{a}",
-                                 help="기본은 배정이 있는 인력 8명만 보여줍니다.")
-            show_wids = busy if show_all else busy[:8]
-
-            legend = "　".join(
-                f'<span style="display:inline-block;width:14px;height:14px;background:{PALETTE[k]};'
-                f'border-radius:3px;vertical-align:middle;"></span> {k}' for k in KINDS)
-            st.markdown(f'<div style="font-size:0.85rem;margin-bottom:8px;">{legend}</div>',
-                        unsafe_allow_html=True)
-            if show_wids:
-                w0 = workers_map[show_wids[0]]
-                html_rows = _hour_ticks(int(w0["shift_start_min"]), int(w0["shift_end_min"]))
-                html_rows += "".join(_timeline_html(wid, workers_map[wid], d["timelines"]) for wid in show_wids)
-                st.markdown(html_rows, unsafe_allow_html=True)
-            if not show_all and len(busy) > len(show_wids):
-                st.caption(f"배정이 있는 인력 {len(busy)}명 중 {len(show_wids)}명만 보여줍니다. "
-                           "'모든 인력 보기'를 켜면 다 보입니다.")
-
-            with st.expander("일정을 표로 보기"):
-                rows_t = [{"인력": wid, "시작": _hhmm(sa), "끝": _hhmm(sb), "하는 일": kind, "요청": text}
-                          for wid in show_wids
-                          for sa, sb, kind, text in _segments(wid, workers_map[wid], d["timelines"])
-                          if kind != "빈 시간"]
-                st.dataframe(pd.DataFrame(rows_t), width="stretch", hide_index=True)
-
-            if d["unassigned"]:
-                urows = _unassigned_rows(d)
-                st.markdown(f"**못 맡은 요청 {len(urows)}건**")
-                st.dataframe(pd.DataFrame(urows), width="stretch", hide_index=True)
-                st.caption("'쉬운 설명'은 빈 일정의 자격 인력에게 다시 넣어 본 진단입니다. "
-                           "'엔진 사유'는 배정 엔진이 남긴 기록입니다.")
-            else:
-                st.success("못 맡은 요청이 없습니다.")
-
-            if d["rep"].violations:
-                st.error("**규칙 위반 — 이 배정안은 사용할 수 없습니다.**")
-                vdf = pd.DataFrame([v.as_dict() for v in d["rep"].violations])
-                st.dataframe(vdf, width="stretch", hide_index=True)
+    _others = [a for a in tab_names if a != "AI 최적화"]
+    _show_others = bool(_others) and st.toggle(
+        "다른 방법의 일정도 보기", value="AI 최적화" not in tab_names, key="dc_show_other_plans",
+        help="효과를 비교할 때만 켜세요. 평소에는 AI 배정안만 보면 됩니다.")
+    if _show_others:
+        for _tab, _a in zip(st.tabs(tab_names), tab_names):
+            with _tab:
+                _render_day(_a)
+    elif "AI 최적화" in results:
+        _render_day("AI 최적화")
+    else:
+        st.info("AI 배정 결과가 없습니다. '다른 방법의 일정도 보기'를 켜면 다른 방법의 일정을 볼 수 있습니다.")
 
 
 # ── 대중교통 인력 이동 실제 확인 (docs/travel_modes_plan.md 3-2의 3번) ───────────
@@ -728,8 +748,12 @@ else:
     from planner.approval import ACCEPT, PENDING, REJECT, Decision
 
     algo_opts = list(results.keys())
-    approve_algo = st.selectbox("승인할 배정안", algo_opts, key="approve_algo",
-                                index=algo_opts.index("AI 최적화") if "AI 최적화" in algo_opts else 0)
+    # 평소에는 AI 배정안을 승인한다. 다른 방법을 승인할 일은 드물어 접어 둔다.
+    with st.expander("다른 방법의 배정안을 승인하려면 (보통은 필요 없음)", expanded="AI 최적화" not in algo_opts):
+        approve_algo = st.selectbox("승인할 배정안", algo_opts, key="approve_algo",
+                                    index=algo_opts.index("AI 최적화") if "AI 최적화" in algo_opts else 0)
+    if approve_algo != "AI 최적화":
+        st.warning(f"지금 **{approve_algo}** 배정안을 승인하려고 합니다. AI 배정안이 아닙니다.")
     d_sel = results[approve_algo]
     proposal = d_sel["assignments"]
     run_id = d_sel["run_id"]

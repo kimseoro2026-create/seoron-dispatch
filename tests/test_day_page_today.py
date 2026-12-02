@@ -46,3 +46,18 @@ def test_entered_request_shows_in_box_with_result(monkeypatch, _temp_store):
     assert table.iloc[0]["어르신"] == synthetic_name("B0001")
     result = table.iloc[0][[c for c in table.columns if c.endswith("결과")][0]]
     assert result.startswith(("✅", "❌"))
+
+
+def test_ai_plan_first_others_folded(monkeypatch, _temp_store):
+    """세 방법을 나란히 두지 않는다: AI 배정 결과가 먼저, 기존 방식은 비교 한 줄과 접힌 곳·켜야 보이는 탭에만(12/02)."""
+    monkeypatch.setenv("SEORON_TODAY", "2026-12-02")
+    at = _day_page().run()
+    assert not at.exception, [e.message for e in at.exception]
+    assert any("AI 배정 결과" in h.value for h in at.subheader)
+    assert [m.label for m in at.metric][:3] == ["제때 돌봄받는 어르신", "맡은 요청", "못 맡은 요청"]
+    assert len(at.tabs) == 0                                       # 기본은 AI 일정만
+    sel = next(s for s in at.selectbox if s.label == "승인할 배정안")
+    assert sel.value == "AI 최적화"
+    next(t for t in at.toggle if t.label == "다른 방법의 일정도 보기").set_value(True).run()
+    assert not at.exception, [e.message for e in at.exception]
+    assert [t.label for t in at.tabs] == ["AI 최적화", "신청순", "근거리"]
