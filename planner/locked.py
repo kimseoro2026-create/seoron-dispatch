@@ -10,8 +10,8 @@
 """
 from __future__ import annotations
 
-from planner.baseline import (BaselineResult, NO_SKILL_MATCH, ROUTE_UNKNOWN, TIME_WINDOW_CONFLICT, Unassigned,
-                              _State, _occupancy, _travel_map, _try_assign)
+from planner.baseline import (BENEFICIARY_BUSY, BaselineResult, NO_SKILL_MATCH, ROUTE_UNKNOWN, TIME_WINDOW_CONFLICT,
+                              Unassigned, _State, _occupancy, _travel_map, _try_assign, person_clash, person_spans)
 from planner.reschedule import _fits_at
 
 
@@ -106,6 +106,7 @@ def insert_plan(instance: dict, locked: list[dict], strategy: str) -> BaselineRe
         need = set(req.get("required_skills") or [])
         best = None   # (key, wid, new_jobs, arrive)
         skilled = False
+        busy = False   # 인력 일정에는 들어가지만 같은 어르신의 다른 배정과 겹쳐 뺀 자리가 있었는가
         for wid in sorted(workers):
             w = workers[wid]
             if not need.issubset(set(w.get("skills") or [])):
@@ -113,10 +114,15 @@ def insert_plan(instance: dict, locked: list[dict], strategy: str) -> BaselineRe
             skilled = True
             jobs = sched[wid]
             before = _travel_sum(w, jobs, by_id, wt[wid])
+            # 다른 인력에게 이미 잡힌 어르신별 구간. 이 인력의 일은 끼워 넣으며 시각이 바뀔 수 있어 seq 로 다시 본다.
+            others = person_spans((a for v, js in sched.items() if v != wid for a in js), by_id, travel)
             for pos in range(len(jobs) + 1):
                 trial = jobs[:pos] + [{"request_id": rid, "arrive_min": None}] + jobs[pos:]
                 seq = _sequence(w, trial, by_id, wt[wid], locked_ids)
                 if seq is None:
+                    continue
+                if any(person_clash(by_id[a["request_id"]], a["arrive_min"], travel, others) for a in seq):
+                    busy = True
                     continue
                 arrive = next(a["arrive_min"] for a in seq if a["request_id"] == rid)
                 if strategy == "request_order":
@@ -127,7 +133,9 @@ def insert_plan(instance: dict, locked: list[dict], strategy: str) -> BaselineRe
                     best = (key, wid, seq, arrive)
                 break     # 이 인력에서는 가장 앞쪽 가능한 자리 하나만 본다(기준선의 '가장 이른 자리')
         if best is None:
-            result.unassigned.append(_unassigned_reason(req, instance, travel))
+            result.unassigned.append(
+                Unassigned(rid, BENEFICIARY_BUSY, "diagnostic", "같은 어르신의 다른 배정과 시간이 겹침")
+                if busy else _unassigned_reason(req, instance, travel))
             continue
         _, wid, seq, _arrive = best
         sched[wid] = seq

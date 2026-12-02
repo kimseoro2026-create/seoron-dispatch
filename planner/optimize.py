@@ -272,6 +272,31 @@ def optimize(instance: dict, time_limit_sec: int = TIME_LIMIT_SEC,
         for k in range(W):
             routing.AddVariableMinimizedByFinalizer(time_dim.CumulVar(routing.End(k)))
 
+    # ── 같은 어르신 겹침 금지(2026-12-02, 검증기 C8) ───────────────────────
+    # 한 어르신의 두 요청이 둘 다 수행되면, 하나가 끝난 뒤 다른 하나가 시작해야 한다(인력이 달라도).
+    # 시간창상 겹칠 수 없는 쌍은 건너뛴다. 시각이 정해져야 '또는' 제약이 검사되므로 finalizer 로 시각을 확정한다.
+    person_pairs = []
+    by_ben: dict[str, list[int]] = {}
+    for i in windows:
+        by_ben.setdefault(requests[i]["beneficiary_id"], []).append(i)
+    for idxs in by_ben.values():
+        for a_i, i in enumerate(idxs):
+            for j in idxs[a_i + 1:]:
+                (lo_i, hi_i), (lo_j, hi_j) = windows[i], windows[j]
+                if lo_j < hi_i + spans[i] and lo_i < hi_j + spans[j]:
+                    person_pairs.append((i, j))
+    for i, j in person_pairs:
+        xi, xj = manager.NodeToIndex(rnode(i)), manager.NodeToIndex(rnode(j))
+        ci, cj = time_dim.CumulVar(xi), time_dim.CumulVar(xj)
+        i_first = solver.IsLessOrEqualVar(ci + spans[i], cj)
+        j_first = solver.IsLessOrEqualVar(cj + spans[j], ci)
+        solver.Add(i_first + j_first + (1 - routing.ActiveVar(xi)) + (1 - routing.ActiveVar(xj)) >= 1)
+    if person_pairs and not any(has_break):
+        for ix in range(size):
+            routing.AddVariableMinimizedByFinalizer(time_dim.CumulVar(ix))
+        for k in range(W):
+            routing.AddVariableMinimizedByFinalizer(time_dim.CumulVar(routing.End(k)))
+
     # ── 근무 차원: 휴게를 빼고 이동 + 서비스만 누적(초과근무 금지) ─────────
     def _work_cb(k: int):
         def cb(frm: int, to: int) -> int:
@@ -362,50 +387,87 @@ def optimize(instance: dict, time_limit_sec: int = TIME_LIMIT_SEC,
     # (모델 시각은 finalizer 로 정해지지만, 기준선·검증기와 똑같은 계산으로 한 번 더 맞춘다.
     #  모델과 실제 계산이 어긋나 빠지는 요청은 route_dropped 에 남긴다 — 11/12 수정 후 표본 20일에서 0건.)
     # 순서가 정해지면 가장 이르게 도착하는 것이 늘 가장 낫다(시간창·휴게·근무 종료 모두 '늦을수록 불리').
-    from planner.baseline import _State, _legs, _occupancy, _travel_map, _try_assign
+    from planner.baseline import BENEFICIARY_BUSY, _State, _legs, _occupancy, _travel_map, _try_assign, person_clash
     tmap = _travel_map(instance["travel"])
     lm = leg_maps(instance, tmap)
     from planner.travel_modes import worker_travels
     wtv = worker_travels(instance, tmap)       # 인력 한 명을 다루는 보조 함수(_fits_at)용
-    visited: set[int] = set()
+    model_routes: list[list[int]] = []
     for k in range(W):
-        st = _State(worker=workers[k], cursor=workers[k]["base_node"],
-                    free=int(workers[k]["shift_start_min"]), legs=lm[workers[k]["worker_id"]])
-        idx = routing.Start(k)
+        idx, route = routing.Start(k), []
         while not routing.IsEnd(idx):
             node = manager.IndexToNode(idx)
             # 모델에서 제외한 요청은 시간창을 걸지 않았으므로 결과에서도 버린다.
             if node >= W and (node - W) not in skip:
-                i = node - W
+                route.append(node - W)
+            idx = assignment.Value(routing.NextVar(idx))
+        model_routes.append(route)
+
+    def _timed(exclude: set[int]):
+        """경로 순서대로 가장 이른 도착을 다시 계산. → (배정, 방문한 요청, 경로에서 빠진 요청)."""
+        out, seen, dropped = [], set(), []
+        for k, route in enumerate(model_routes):
+            st = _State(worker=workers[k], cursor=workers[k]["base_node"],
+                        free=int(workers[k]["shift_start_min"]), legs=lm[workers[k]["worker_id"]])
+            for i in route:
+                if i in exclude:
+                    continue
                 req = requests[i]
                 if i in lock_of:
                     from planner.reschedule import _fits_at
-                    t, _ = ((lock_of[i][1], "") if _fits_at(st, req, wtv[workers[k]["worker_id"]], lock_of[i][1])
-                            else (None, "LOCKED_TIME_NOT_FEASIBLE"))
+                    t, why = ((lock_of[i][1], "") if _fits_at(st, req, wtv[workers[k]["worker_id"]], lock_of[i][1])
+                              else (None, "LOCKED_TIME_NOT_FEASIBLE"))
                 else:
-                    t, _ = _try_assign(st, req, tmap)  # _ = 불가 사유
-                if t is not None:
-                    leg = int(round(_legs(st, tmap)[(st.cursor, req["home_node"])]))
-                    end, span = _occupancy(req, tmap, t)
-                    st.work_min += leg + span
-                    st.cursor = req["home_node"]
-                    st.free = int(end)
-                    visited.add(i)
-                    result.assignments.append({
-                        "request_id": req["request_id"],
-                        "worker_id": workers[k]["worker_id"],
-                        "arrive_min": int(t),
-                    })
-                else:
-                    result.route_dropped.append((req["request_id"], workers[k]["worker_id"], _))
-            idx = assignment.Value(routing.NextVar(idx))
+                    t, why = _try_assign(st, req, tmap)
+                if t is None:
+                    dropped.append((req["request_id"], workers[k]["worker_id"], why))
+                    continue
+                leg = int(round(_legs(st, tmap)[(st.cursor, req["home_node"])]))
+                end, span = _occupancy(req, tmap, t)
+                st.work_min += leg + span
+                st.cursor = req["home_node"]
+                st.free = int(end)
+                seen.add(i)
+                out.append({"request_id": req["request_id"], "worker_id": workers[k]["worker_id"],
+                            "arrive_min": int(t)})
+        return out, seen, dropped
+
+    # 시각을 앞당기면 같은 어르신의 두 배정이 겹칠 수 있다(모델은 겹치지 않는 시각을 골랐더라도).
+    # 겹치면 벌점이 작은(우선순위가 낮은) 쪽, 같으면 늦게 시작하는 쪽을 빼고 다시 계산한다. 확정 일정은 빼지 않는다.
+    person_out: set[int] = set()
+    while True:
+        assigned, visited, route_dropped = _timed(person_out)
+        rid_pos = {r["request_id"]: i for i, r in enumerate(requests)}
+        spans_by: dict[str, list[tuple[int, int, str]]] = {}
+        for a in assigned:
+            req = requests[rid_pos[a["request_id"]]]
+            e, _ = _occupancy(req, tmap, a["arrive_min"])
+            spans_by.setdefault(req["beneficiary_id"], []).append((a["arrive_min"], int(e), a["request_id"]))
+        clash = None
+        for a in sorted(assigned, key=lambda x: x["arrive_min"]):
+            i = rid_pos[a["request_id"]]
+            if person_clash(requests[i], a["arrive_min"], tmap, spans_by):
+                others = [rid_pos[r] for s_, e_, r in spans_by[requests[i]["beneficiary_id"]]
+                          if r != a["request_id"] and s_ < _occupancy(requests[i], tmap, a["arrive_min"])[0]
+                          and a["arrive_min"] < e_]
+                cands = [x for x in [i] + others if x not in lock_of]
+                if cands:
+                    clash = min(cands, key=lambda x: (drop_penalty(requests[x].get("priority", 1)),
+                                                      -next(b["arrive_min"] for b in assigned
+                                                            if b["request_id"] == requests[x]["request_id"])))
+                break
+        if clash is None:
+            break
+        person_out.add(clash)
+    result.assignments = assigned
+    result.route_dropped = route_dropped
 
     for i, req in enumerate(requests):
         if i not in visited:
             # 경로는 있는데 가장 일찍 떠나도 예약·시간창에 못 닿으면 시간창 불일치(확인됨)
             reason = ("ROUTE_UNKNOWN" if i in no_route else "TIME_WINDOW_CONFLICT" if i in skip
-                      else SOLVER_UNRESOLVED)
-            certainty = "verified" if i in skip else "unknown"
+                      else BENEFICIARY_BUSY if i in person_out else SOLVER_UNRESOLVED)
+            certainty = "verified" if i in skip else "diagnostic" if i in person_out else "unknown"
             result.unassigned.append({"request_id": req["request_id"],
                                       "reason": reason, "certainty": certainty})
 

@@ -12,6 +12,9 @@
   C5 근무시간 안
   C6 휴게 보장
   C7 초과근무 기본 금지
+  C8 같은 어르신의 방문 시간 겹침 없음(2026-12-02 추가). 병원동행은 픽업~귀가, 가사지원은 서비스 시간 동안
+     어르신이 그 일에 묶인다. 한 사람이 같은 시간에 두 곳에 있을 수 없고, 같은 집에 두 인력이 동시에 가는 배정도
+     실행할 수 없다.
 
 원칙: 확실하지 않은 것을 0분이나 빈 값으로 대체하지 않는다.
 이동시간이 없으면 ROUTE_UNKNOWN 위반으로 기록하고 계산을 멈춘다.
@@ -35,6 +38,7 @@ OVERLAP = "OVERLAP"
 OVERTIME = "OVERTIME"
 MISSING_REQUIRED = "MISSING_REQUIRED"
 DATA_INCONSISTENT = "DATA_INCONSISTENT"
+BENEFICIARY_OVERLAP = "BENEFICIARY_OVERLAP"
 
 # PRD 6.3 의 항목 번호와 검사 코드를 잇는다. 보고서에 그대로 쓴다.
 CONSTRAINT_OF = {
@@ -51,6 +55,7 @@ CONSTRAINT_OF = {
     BREAK_VIOLATION: "6.3-2",
     MISSING_REQUIRED: "6.3-7",
     DATA_INCONSISTENT: "6.3-7",
+    BENEFICIARY_OVERLAP: "6.3-2",
 }
 
 
@@ -341,6 +346,22 @@ def verify(instance: dict, assignments: Iterable[dict]) -> Report:
             rep.violations.append(Violation(
                 OVERTIME, None, wid, f"근무 {work_min}분 이 상한 {cap}분 초과"))
         rep.work_minutes[wid] = work_min
+
+    # ── C8 같은 어르신의 방문 시간 겹침 ──────────────────────────────────
+    # 어르신이 묶이는 구간: 도착(픽업)~점유 끝. 인력 이동은 어르신과 무관하므로 넣지 않는다.
+    by_person: dict[str, list[tuple[int, int, str]]] = {}
+    for t in rep.timelines:
+        by_person.setdefault(requests[t.request_id]["beneficiary_id"], []).append(
+            (t.arrive_min, t.end_min, t.request_id))
+    for ben, spans in by_person.items():
+        spans.sort()
+        for i, (s1, e1, r1) in enumerate(spans):
+            for s2, e2, r2 in spans[i + 1:]:
+                if s2 >= e1:
+                    break
+                rep.violations.append(Violation(
+                    BENEFICIARY_OVERLAP, r2, None,
+                    f"어르신 {ben}: {r1} 구간 {s1}~{e1} 과 {r2} 구간 {s2}~{e2} 가 겹침"))
 
     rep.timelines.sort(key=lambda t: t.request_id)
     return rep

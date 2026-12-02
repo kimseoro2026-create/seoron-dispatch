@@ -30,6 +30,7 @@ REASON_KO = {
     "TIME_WINDOW_CONFLICT": "시간이 맞는 인력 없음", "NO_CAPACITY": "인력 일정이 꽉 참",
     "NO_SKILL_MATCH": "자격 맞는 인력 없음", "ROUTE_UNKNOWN": "이동경로 확인 불가",
     "SOLVER_UNRESOLVED": "계산 중 배정 못 함", "MISSING_REQUIRED": "필수 정보 부족",
+    "BENEFICIARY_BUSY": "같은 어르신의 다른 일정과 시간이 겹침",
 }
 
 store = Store()

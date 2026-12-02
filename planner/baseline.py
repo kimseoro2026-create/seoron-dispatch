@@ -22,6 +22,7 @@ ROUTE_UNKNOWN = "ROUTE_UNKNOWN"
 NO_SKILL_MATCH = "NO_SKILL_MATCH"
 TIME_WINDOW_CONFLICT = "TIME_WINDOW_CONFLICT"
 NO_CAPACITY = "NO_CAPACITY"
+BENEFICIARY_BUSY = "BENEFICIARY_BUSY"   # 같은 어르신의 다른 배정과 시간이 겹침(2026-12-02 추가, 검증기 C8)
 
 
 @dataclass
@@ -158,6 +159,27 @@ def _try_assign(state: _State, req: dict, travel: dict) -> tuple[int | None, str
     return t, ""
 
 
+def person_spans(assignments: Iterable[dict], by_id: dict, travel: dict) -> dict[str, list[tuple[int, int, str]]]:
+    """어르신별로 묶이는 구간 [도착, 점유 끝). 경로가 없어 끝을 모르는 배정은 넣지 않는다(검증기가 따로 잡는다)."""
+    out: dict[str, list[tuple[int, int, str]]] = {}
+    for a in assignments:
+        req = by_id[a["request_id"]]
+        t = int(a["arrive_min"])
+        end, _ = _occupancy(req, travel, t)
+        if end is not None:
+            out.setdefault(req["beneficiary_id"], []).append((t, int(end), a["request_id"]))
+    return out
+
+
+def person_clash(req: dict, arrive: int, travel: dict, spans: dict) -> bool:
+    """이 요청을 arrive 에 시작하면 같은 어르신의 다른 배정과 겹치는가."""
+    end, _ = _occupancy(req, travel, arrive)
+    if end is None:
+        return False
+    return any(s < end and arrive < e and rid != req["request_id"]
+               for s, e, rid in spans.get(req["beneficiary_id"], ()))
+
+
 def _diagnose(req: dict, states: list[_State], travel: dict) -> Unassigned:
     """왜 아무도 못 맡았는지 사유를 정한다.
 
@@ -191,18 +213,25 @@ def _run(order: Iterable[dict], instance: dict, choose) -> BaselineResult:
     travel = _travel_map(instance["travel"])
     states = _states(instance, travel)
     result = BaselineResult(algorithm="")
+    spans: dict = {}      # 어르신별 이미 잡힌 구간
 
     for req in order:
         feasible = []
+        busy = False
         for st in states:
             need = set(req.get("required_skills") or [])
             if not need.issubset(set(st.worker.get("skills") or [])):
                 continue
             t, _ = _try_assign(st, req, travel)
+            if t is not None and person_clash(req, t, travel, spans):
+                busy = True
+                continue
             if t is not None:
                 feasible.append((st, t))
         if not feasible:
-            result.unassigned.append(_diagnose(req, states, travel))
+            result.unassigned.append(
+                Unassigned(req["request_id"], BENEFICIARY_BUSY, "diagnostic",
+                           "같은 어르신의 다른 배정과 시간이 겹침") if busy else _diagnose(req, states, travel))
             continue
 
         st, t = choose(req, feasible, travel)
@@ -214,6 +243,7 @@ def _run(order: Iterable[dict], instance: dict, choose) -> BaselineResult:
         st.work_min += leg + span
         st.cursor = req["home_node"]
         st.free = int(end)
+        spans.setdefault(req["beneficiary_id"], []).append((t, int(end), req["request_id"]))
 
     return result
 
