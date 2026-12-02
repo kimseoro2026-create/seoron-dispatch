@@ -5,7 +5,8 @@
 끼워 넣은 뒤에도 모든 확정 일정이 원래 시각에 가능해야 한다.
   - 신청순: 접수 시각 순서, 가장 빨리 도착할 수 있는 인력(동률은 인력 ID).
   - 근거리: 우선순위·마감 순서, 추가 이동이 가장 적은 인력(동률은 도착·ID).
-확정이 없으면 기존 기준선 함수를 그대로 쓴다(결과·실험 수치가 바뀌지 않게).
+2026-12-02: 확정이 없을 때도 같은 끼워 넣기를 쓴다(baseline.request_order/nearest 가 insert_plan 을 부른다).
+예전 '맨 뒤에만 붙이기'는 실제 담당자보다 불리한 대조군이었다(오전이 비어도 오후 일 뒤에만 붙임).
 """
 from __future__ import annotations
 
@@ -53,11 +54,31 @@ def _travel_sum(worker: dict, jobs: list[dict], by_id: dict, travel: dict) -> fl
 
 
 def plan_with_locks(instance: dict, locked: list[dict], strategy: str) -> BaselineResult:
-    """strategy: 'request_order' 또는 'nearest'."""
-    from planner.baseline import nearest, request_order
-    if not locked:
-        return {"request_order": request_order, "nearest": nearest}[strategy](instance)
+    """strategy: 'request_order' 또는 'nearest'. 확정이 없으면 기준선 함수(끼워 넣기)와 같다."""
+    return insert_plan(instance, locked, strategy)
 
+
+def _unassigned_reason(req: dict, instance: dict, travel: dict) -> Unassigned:
+    """끼워 넣을 자리가 없을 때 사유. 빈 일정에서도 안 되면 시간창 충돌, 빈 일정에서는 되면 가용시간 부족(추정)."""
+    from planner.baseline import NO_CAPACITY, _states
+    need = set(req.get("required_skills") or [])
+    fresh = [s for s in _states(instance, travel) if need.issubset(set(s.worker.get("skills") or []))]
+    if not fresh:
+        return Unassigned(req["request_id"], NO_SKILL_MATCH, "verified", f"필요 자격 {sorted(need)} 보유 인력 없음")
+    reasons = {_try_assign(s, req, travel)[1] for s in fresh}
+    if reasons == {ROUTE_UNKNOWN}:
+        return Unassigned(req["request_id"], ROUTE_UNKNOWN, "verified",
+                          f"{req['home_node']} 로 가는 이동시간이 모든 후보에게 없음")
+    if "" not in reasons and reasons <= {TIME_WINDOW_CONFLICT, ROUTE_UNKNOWN}:
+        return Unassigned(req["request_id"], TIME_WINDOW_CONFLICT, "diagnostic",
+                          "자격 있는 모든 후보가 빈 일정에서도 시간창·예약 도착을 지킬 수 없음")
+    return Unassigned(req["request_id"], NO_CAPACITY, "diagnostic",
+                      "자격은 있으나 이미 맡은 일정 사이에 넣을 자리가 없음(근무·휴게·상한)")
+
+
+def insert_plan(instance: dict, locked: list[dict], strategy: str) -> BaselineResult:
+    """기준선 공통: 정해진 순서로 한 건씩, 각 인력 일정의 빈 시간에 끼워 넣는다(되돌리지 않음).
+    확정 일정(locked)은 시각을 바꾸지 않는다. 먼저 준 일은 같은 인력·같은 순서를 지키고, 가능하면 시각도 그대로 둔다."""
     travel = _travel_map(instance["travel"])
     by_id = {r["request_id"]: r for r in instance["requests"]}
     workers = {w["worker_id"]: w for w in instance["workers"]}
@@ -77,7 +98,7 @@ def plan_with_locks(instance: dict, locked: list[dict], strategy: str) -> Baseli
     else:
         raise ValueError(f"알 수 없는 방식: {strategy}")
 
-    result = BaselineResult(algorithm=strategy + "+locked")
+    result = BaselineResult(algorithm=strategy + ("+locked" if locked else ""))
     for req in order:
         rid = req["request_id"]
         if rid in locked_ids:
@@ -106,15 +127,7 @@ def plan_with_locks(instance: dict, locked: list[dict], strategy: str) -> Baseli
                     best = (key, wid, seq, arrive)
                 break     # 이 인력에서는 가장 앞쪽 가능한 자리 하나만 본다(기준선의 '가장 이른 자리')
         if best is None:
-            if not skilled:
-                reason = NO_SKILL_MATCH
-            elif all(wt[k].get((n, req["home_node"])) is None for k in workers for n in
-                     [workers[k]["base_node"]] + [r["home_node"] for r in by_id.values()]):
-                reason = ROUTE_UNKNOWN
-            else:
-                reason = TIME_WINDOW_CONFLICT
-            result.unassigned.append(Unassigned(rid, reason, "diagnostic",
-                                                "확정 일정을 지키면서 넣을 자리가 없음"))
+            result.unassigned.append(_unassigned_reason(req, instance, travel))
             continue
         _, wid, seq, _arrive = best
         sched[wid] = seq

@@ -54,6 +54,16 @@ st.caption("같은 요청·같은 인력으로 배정 방식과 휴게 운영만
 files = latest_real_files(EXP)
 have = {r for (_, r) in files if ("base", r) in files}
 
+# 2026-12-02부터 기존 방식(신청순·근거리)도 인력 일정의 빈 시간에 끼워 넣는다. 그 전에 만든 실험 파일은
+# '맨 뒤에만 붙이기' 기준선으로 계산해 AI와의 차이가 실제보다 크게 나왔을 수 있다(파일 이름의 날짜로 판단).
+import re as _re
+_old_base = [p.name for p in files.values()
+             if (_m := _re.search(r"(\d{8})-\d{6}", Path(str(p)).name)) and _m.group(1) < "20261202"]
+if _old_base:
+    st.warning("**아래 숫자는 예전 기준으로 계산한 것입니다.** 12월 2일에 기존 방식(신청순·근거리)도 담당자처럼 "
+               "인력 일정의 빈 시간에 끼워 넣도록 고쳤습니다. 그 전에 계산한 아래 결과는 기존 방식을 실제보다 불리하게 "
+               "계산해, AI와의 차이가 크게 나왔을 수 있습니다. 실험을 다시 계산하기 전까지는 참고로만 보세요.")
+
 if not have:
     st.warning("실제 조건 실험 결과가 없습니다. `python -m tools.run_m2_experiments real_base_r0.9 real_brk2_r0.9` 를 실행하세요.")
     old = _latest("summary-full-*.csv")

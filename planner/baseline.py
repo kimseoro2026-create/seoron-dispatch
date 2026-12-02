@@ -2,7 +2,8 @@
 
 목적은 '기존 방식'을 재현하는 것이다. 좋은 배정을 만드는 것이 아니라,
 AI 배정과 같은 조건에서 비교할 수 있는 대조군을 만드는 것이 목표다.
-그래서 두 방식 모두 탐욕적(greedy)이며 되돌리지 않는다.
+그래서 두 방식 모두 탐욕적(greedy)이며 되돌리지 않는다. 다만 실제 담당자처럼 인력 일정의 빈 시간에는
+끼워 넣는다(2026-12-02부터 기본, planner.locked.insert_plan). 예전 '맨 뒤에만 붙이기'는 insert=False.
 
   신청순: 접수시각(requested_at) 순서로, 가능한 인력 중 가장 빨리 시작할 수 있는 인력.
           동률이면 인력 ID 순.
@@ -223,8 +224,15 @@ def both_orders_are_ok(instance: dict, result: BaselineResult) -> bool:
     return verify(instance, result.assignments).ok
 
 
-def request_order(instance: dict) -> BaselineResult:
-    """신청순: 접수시각 순서, 가장 빨리 시작할 수 있는 인력, 동률은 인력 ID 순."""
+def request_order(instance: dict, insert: bool = True) -> BaselineResult:
+    """신청순: 접수시각 순서, 가장 빨리 시작할 수 있는 인력, 동률은 인력 ID 순.
+
+    insert=True(기본): 인력 일정의 빈 시간에 끼워 넣는다(planner.locked.insert_plan).
+    insert=False: 예전 방식(일정 맨 뒤에만 붙이기). 비교 기록용으로만 남긴다.
+    """
+    if insert:
+        from planner.locked import insert_plan
+        return insert_plan(instance, [], "request_order")
     order = sorted(instance["requests"],
                    key=lambda r: (r["requested_at"], r["request_id"]))
 
@@ -236,8 +244,11 @@ def request_order(instance: dict) -> BaselineResult:
     return res
 
 
-def nearest(instance: dict) -> BaselineResult:
-    """근거리: 우선순위·마감 순서, 추가 이동이 가장 적은 인력, 동률은 도착·ID 순."""
+def nearest(instance: dict, insert: bool = True) -> BaselineResult:
+    """근거리: 우선순위·마감 순서, 추가 이동이 가장 적은 인력, 동률은 도착·ID 순. insert 는 request_order 와 같다."""
+    if insert:
+        from planner.locked import insert_plan
+        return insert_plan(instance, [], "nearest")
     # priority 숫자가 클수록 급하다(f0: 퇴원 사례 2). 우선순위 내림차순, 마감 오름차순.
     order = sorted(instance["requests"],
                    key=lambda r: (-int(r["priority"]), int(r["latest_start_min"]), r["request_id"]))

@@ -20,6 +20,10 @@ def test_effect_summary_renders_from_experiment_files():
     labels = [m.label for m in at.metric]
     assert labels == ["지금 방식", "AI 최적화", "추가 인건비", "규칙 위반"]
     assert at.metric[3].value == "0건"
+    # 12/02 전에 만든 실험 파일은 '맨 뒤에만 붙이기' 기준선이라 예전 기준이라고 알린다
+    files = latest_real_files(ROOT / "data" / "experiments").values()
+    if any(p.name.split("-")[-2] < "20261202" for p in files):
+        assert any("예전 기준" in w.value for w in at.warning)
 
 
 @pytest.mark.parametrize("page,second", [("request_intake.py", "CSV 자료 불러오기"), ("people.py", "한 사람 일정 보기")])

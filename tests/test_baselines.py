@@ -82,23 +82,22 @@ def test_request_order_reports_capacity_shortage(inst):
 
 def test_nearest_prioritises_urgent_first(inst):
     """근거리는 우선순위가 높은 요청부터 처리한다. R04(우선순위 3)가 먼저 간다."""
-    r = nearest(inst)
-    got = _by_request(r)
-    # R04 를 먼저 잡으면 W01 이 휴게 뒤 855 로 들어간다(집에서 출발, 이동 15분).
-    assert got["R04"] == ("W01", 855)
-    assert next(a for a in r.assignments if a["request_id"] == "R04")
+    # 예전(맨 뒤에만 붙이기): R04 를 먼저 잡으면 W01 이 휴게 뒤 855 로 들어간다(집에서 출발, 이동 15분).
+    assert _by_request(nearest(inst, insert=False))["R04"] == ("W01", 855)
+    # 끼워 넣기(기본): R04 가 먼저 W01 에 들어가고, 나중에 오전 동행 R01 을 그 앞에 끼워 넣는다.
+    # R01 에서 돌아온 뒤 출발하면 휴게와 겹쳐 R04 는 865 로 밀린다(시간창 안).
+    got = _by_request(nearest(inst))
+    assert got["R04"] == ("W01", 865) and got["R01"] == ("W01", 550)
 
 
-def test_nearest_starves_later_requests(inst):
-    """우선순위 우선 탐욕 배정의 부작용을 그대로 드러낸다.
-
-    R04 를 먼저 넣으면 W01 이 오후까지 묶여 R01(동행)을 맡을 수 없다.
-    이 열세가 비교의 핵심이므로, 결과가 나빠도 그대로 보고한다.
-    """
+def test_nearest_no_longer_starves_with_insertion(inst):
+    """예전 '맨 뒤에만 붙이기'에서는 R04 를 먼저 넣으면 W01 이 오후까지 묶여 R01(동행)을 맡을 수 없었다.
+    실제 담당자는 오전 빈칸에 넣으므로, 2026-12-02부터 기준선도 끼워 넣는다. 그 열세는 사라진다."""
+    old = nearest(inst, insert=False)
+    assert {u.request_id for u in old.unassigned} == {"R01", "R02", "R05"}
     near = nearest(inst)
-    order = request_order(inst)
-    assert near.assigned_count() < order.assigned_count()
-    assert {u.request_id for u in near.unassigned} == {"R01", "R02", "R05"}
+    assert near.unassigned == [] and near.assigned_count() == request_order(inst).assigned_count()
+    assert verify(inst, near.assignments).ok
 
 
 def test_nearest_still_produces_valid_plan(inst):
