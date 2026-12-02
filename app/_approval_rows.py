@@ -6,6 +6,7 @@ import re
 from planner.approval import ACCEPT, PENDING, REJECT, Decision
 
 LABEL_TO_ACTION = {"수락": ACCEPT, "거부": REJECT, "보류": PENDING}
+KEEP_WORKER = "그대로"   # 승인 표 '바꿀 인력' 칸의 기본값(빈칸이 'None'으로 보이지 않게)
 _TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 
 
@@ -32,6 +33,8 @@ def parse_decisions(rows: list[dict], proposal: list[dict], confirmed_ids: set[s
         action = LABEL_TO_ACTION.get(row.get("결정"), PENDING)
         reason = _s(row.get("거부 사유"))
         new_w = _s(row.get("바꿀 인력"))
+        if new_w == KEEP_WORKER:
+            new_w = ""
         new_t = _s(row.get("바꿀 도착"))
         if new_w or new_t:
             if action != ACCEPT:

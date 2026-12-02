@@ -370,6 +370,10 @@ if results:
         })
 
     st.subheader(f"① {date} 계산 결과")
+    st.caption("같은 요청·같은 인력으로 세 가지 방법을 계산해 봤습니다. "
+               "**신청순**은 먼저 신청한 분부터, **근거리**는 급한 요청부터 가까운 인력에게, "
+               "**AI 최적화**는 인력 전체의 하루 동선을 한꺼번에 따져 배정합니다. "
+               "숫자가 클수록 더 많은 어르신이 제때 돌봄을 받습니다. 보기만 하면 되고, 고를 것은 ③에서 고릅니다.")
     if day_cards:
         # 담당자가 직접 넣은 요청이 계산에 들어갔는지, 누가 맡는지를 맨 위에서 바로 보여 준다(12/02 사용자 확인 요청).
         from f0.names import synthetic_name
@@ -583,7 +587,9 @@ def _unassigned_rows(d: dict) -> list[dict]:
 tab_names = sorted(results.keys(), key=lambda k: k != "AI 최적화")  # AI 최적화 일정을 먼저 보여준다
 if tab_names:
     st.subheader("② 인력별 하루 일정과 못 맡은 요청")
-    st.caption("막대 한 줄이 인력 한 명의 하루입니다. 막대에 마우스를 올리면 시각과 요청 번호가 보입니다.")
+    st.caption("막대 한 줄이 인력 한 명의 하루입니다. 막대에 마우스를 올리면 시각과 요청 번호가 보입니다. "
+               "위의 탭(AI 최적화 / 신청순 / 근거리)을 눌러 방법마다 일정이 어떻게 다른지 비교해 보세요. "
+               "검은 칸은 빈 시간이라 요청을 더 받을 수 있는 여유입니다. 맨 아래에서 못 맡은 요청과 그 이유를 볼 수 있습니다.")
     tabs = st.tabs(tab_names)
     for tab, a in zip(tabs, tab_names):
         with tab:
@@ -775,8 +781,14 @@ else:
         # '모두 수락' 은 표의 기본값만 채운다. 실제 확정은 '승인 적용'을 눌러야 한다.
         fill_key = f"fill_{date}_{approve_algo}"
         fill = st.session_state.get(fill_key, "보류")
-        st.markdown("**사용법**: 표의 **'결정'** 칸을 두 번 클릭해 **수락 / 거부 / 보류**를 고른 뒤 "
-                    "아래 '**승인 적용**'을 누르세요. 거부할 때는 '거부 사유'를 꼭 적어 주세요.")
+        st.markdown(
+            "**이렇게 쓰세요**\n"
+            "1. 표의 '**결정**' 칸을 두 번 눌러 **수락 / 거부 / 보류** 중 하나를 고릅니다. "
+            "모두 괜찮으면 '**모두 수락으로 채우기**' 단추를 한 번 누르면 됩니다.\n"
+            "2. 거부한 줄은 '**거부 사유**' 칸을 꼭 적습니다.\n"
+            "3. 다른 인력이나 다른 시각으로 바꾸고 싶으면 그 줄을 '수락'으로 두고 "
+            "'**바꿀 인력**' · '**바꿀 도착**' 칸을 고칩니다. 승인할 때 규칙을 다시 검사합니다.\n"
+            "4. 아래 칸에 담당자 이름을 적고 '**승인 적용**' 단추를 누릅니다. 수락한 건만 확정됩니다.")
         b1, b2, _ = st.columns([1, 1, 1])
         if b1.button("모두 수락으로 채우기", help="표의 '결정'을 모두 '수락'으로 바꿉니다. "
                                               "거부할 건만 골라 바꾼 뒤 '승인 적용'을 누르세요."):
@@ -815,13 +827,20 @@ else:
                 return f"시각 바뀜({_hhmm(b['arrive_min'])}→{_hhmm(a['arrive_min'])})"
             return "같음"
 
+        from app._approval_rows import KEEP_WORKER
+        from f0.names import synthetic_name
+        _ben_names = {p["item_id"]: p.get("name") for p in _store.places("beneficiary")}
+
+        def _ben_label(bid):
+            return f"{_ben_names.get(bid) or synthetic_name(bid)} ({bid})"
+
         rows = []
         for a in proposal:
             req = req_by_id[a["request_id"]]
             done = a["request_id"] in confirmed_ids
             rows.append({
                 "요청": a["request_id"],
-                "대상자": req["beneficiary_id"],
+                "대상자": _ben_label(req["beneficiary_id"]),
                 "인력": a["worker_id"],
                 "도착 시각": _hhmm(a["arrive_min"]),
                 "서비스": "병원동행" if req["service_type"] == "hospital_escort" else "가사지원",
@@ -830,7 +849,7 @@ else:
                 "근거": _basis(req, a),
                 "결정": "보류" if done else fill,
                 "거부 사유": "",
-                "바꿀 인력": "",
+                "바꿀 인력": KEEP_WORKER,
                 "바꿀 도착": "",
             })
         worker_ids = sorted(w["worker_id"] for w in d_sel["inst"].workers)
@@ -849,7 +868,7 @@ else:
                 "거부 사유": st.column_config.TextColumn(
                     "거부 사유", help="거부를 선택했다면 사유를 적어 주세요(필수)"),
                 "바꿀 인력": st.column_config.SelectboxColumn(
-                    "바꿀 인력", options=[""] + worker_ids, help="수락하면서 인력을 바꿀 때만 고릅니다. 승인할 때 다시 검사합니다."),
+                    "바꿀 인력", options=[KEEP_WORKER] + worker_ids, required=True, help="수락하면서 인력을 바꿀 때만 고릅니다. 승인할 때 다시 검사합니다."),
                 "바꿀 도착": st.column_config.TextColumn(
                     "바꿀 도착", help="수락하면서 도착 시각을 바꿀 때만 13:10 형식으로 적습니다. 승인할 때 다시 검사합니다."),
             },

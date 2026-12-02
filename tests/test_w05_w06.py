@@ -33,6 +33,14 @@ def test_parse_plain_decisions():
     assert err == [] and [(d.request_id, d.action) for d in dec] == [("R01", ACCEPT)] and final == _proposal()
 
 
+def test_keep_worker_label_means_no_change():
+    """'바꿀 인력' 기본값 '그대로'(빈칸이 None 으로 보이던 것 대신)는 바꾸지 않은 것으로 읽는다. 보류 줄에서도 오류가 아니다."""
+    from app._approval_rows import KEEP_WORKER
+    final, dec, err = parse_decisions(_rows(r0={"바꿀 인력": KEEP_WORKER}, r1={"바꿀 인력": KEEP_WORKER}),
+                                      _proposal(), set())
+    assert err == [] and final == _proposal() and [d.request_id for d in dec] == ["R01"]
+
+
 def test_parse_edit_marks_modified():
     final, dec, err = parse_decisions(_rows(r0={"바꿀 도착": "10:20"}), _proposal(), set())
     assert err == [] and final[0] == {"request_id": "R01", "worker_id": "W01", "arrive_min": 620, "modified": True}
