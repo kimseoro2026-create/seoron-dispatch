@@ -43,6 +43,10 @@ JOBS = {
     **{f"real_{nm}_r{r}": dict(rhos=[r], algorithms=BASE3, time_limit_sec=10, escort_mode="transit",
                                select_escort="car", transit_share=1.0, break_starts=list(bs))
        for nm, bs in (("base", ()), ("brk2", (720, 780))) for r in (0.6, 0.9, 1.1)},
+    # 유연 휴게(2026-12-03부터 화면 규칙): 휴게를 12~14시 중 1시간 안에서 엔진이 인력마다 고른다. 나머지는 real_* 와 같다.
+    **{f"real_flex_r{r}": dict(rhos=[r], algorithms=BASE3, time_limit_sec=10, escort_mode="transit",
+                               select_escort="car", transit_share=1.0, flexible_break=True)
+       for r in (0.6, 0.9, 1.1)},
     # 취소율: 재배정·반영 방식(기준선 기반이라 빠름)
     "sens_cancel0.0": dict(rhos=[0.9], algorithms=CANCEL4, time_limit_sec=5, cancel_rate=0.0),
     "sens_cancel0.1": dict(rhos=[0.9], algorithms=CANCEL4, time_limit_sec=5, cancel_rate=0.1),

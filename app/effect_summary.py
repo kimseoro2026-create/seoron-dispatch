@@ -22,7 +22,7 @@ from simulator.real_summary import effect_view, latest_real_files, summarize_rea
 
 EXP = ROOT / "data" / "experiments"
 BUSY = {"0.6": "여유", "0.9": "바쁨", "1.1": "매우 바쁨"}
-BREAK = {"base": "모두 12시 (지금)", "brk2": "12·13시 나눔"}
+BREAK = {"base": "모두 12시 (예전 자료)", "brk2": "12·13시 나눔", "flex": "12~14시 중 1시간 (지금 규칙)"}
 ALGO = {"request_order": "신청순", "nearest": "근거리", "optimize": "AI 최적화"}
 
 
@@ -79,7 +79,7 @@ rho = c1.segmented_control("인력이 얼마나 바쁜 날", [r for r in BUSY if
                            help="부하율 여유 0.6 · 바쁨 0.9 · 매우 바쁨 1.1. 인력이 쓸 수 있는 시간 중 요청이 차지하는 비율입니다.") or "0.9"
 brk_opts = [k for k in BREAK if (k, rho) in files]
 brk = c2.segmented_control("휴게 운영", brk_opts, default=brk_opts[-1], format_func=BREAK.get, key="eff_brk",
-                           help="근무 규정(휴게 12~14시 중 1시간) 안의 두 가지 운영입니다. 유급시간은 같습니다.") or brk_opts[-1]
+                           help="근무 규정(휴게 12~14시 중 1시간) 안의 운영입니다. 유급시간은 같습니다. '12~14시 중 1시간'은 배정 화면과 같이 엔진이 인력마다 휴게 시각을 고릅니다.") or brk_opts[-1]
 
 base_df = _read(str(files[("base", rho)]))
 chosen_df = base_df if brk == "base" else _read(str(files[(brk, rho)]))

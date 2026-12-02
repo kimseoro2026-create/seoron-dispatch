@@ -64,3 +64,26 @@ def test_daily_trend_averages_seeds_per_date():
     assert t.loc[("2026-11-02", "optimize"), "unique_beneficiaries"] == 32.0
     assert t.loc[("2026-11-02", "optimize"), "n_seeds"] == 2
     assert "nearest" not in set(t.index.get_level_values(1))
+
+
+def test_latest_real_files_includes_flexible_break(tmp_path):
+    from simulator.real_summary import latest_real_files
+    (tmp_path / "lab-m2-real_flex_r0.9-20261203-120000.csv").write_text("x")
+    assert latest_real_files(tmp_path)[("flex", "0.9")].name.startswith("lab-m2-real_flex")
+
+
+def test_lab_flexible_break_passes_to_experiment(monkeypatch, tmp_path):
+    """LabConfig.flexible_break 가 run_experiment 까지 그대로 전달된다."""
+    import simulator.experiment as ex
+    from simulator.lab import LabConfig, run_lab
+    seen = {}
+
+    def fake(*a, **k):
+        seen.update(k)
+        return pd.DataFrame([_day("optimize", 1)])
+    monkeypatch.setattr(ex, "run_experiment", fake)
+    try:
+        run_lab(LabConfig(n_days=1, flexible_break=True), "data/processed", out_dir=tmp_path)
+    except Exception:
+        pass   # 저장 단계의 열 부족은 상관없다 — 전달만 본다
+    assert seen.get("flexible_break") is True

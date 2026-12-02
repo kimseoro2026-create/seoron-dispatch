@@ -512,7 +512,8 @@ def run_experiment(data_dir: str | Path,
                    escort: str | None = None,
                    select_escort: str | None = None,
                    transit_share: float | None = None,
-                   align_pickup: bool | None = None) -> pd.DataFrame:
+                   align_pickup: bool | None = None,
+                   flexible_break: bool = False) -> pd.DataFrame:
     """여러 날 × 여러 방식 × 여러 부하율 × 여러 시드를 돌려 한 표로 돌려준다.
 
     algorithms 에 'request_order_replay' 처럼 '_replay' 를 붙이면 취소 재배정을 포함한다.
@@ -529,6 +530,8 @@ def run_experiment(data_dir: str | Path,
                   (예: 자동차 기준 ρ로 고른 요청을 대중교통 시간으로 계산 → 수요 고정 비교).
     transit_share 대중교통으로 다니는 인력 비율(0~1, None 이면 config). 0보다 크면 요청은 '모두 자차' 기준
                   ρ로 고르고(같은 요청), 배정·검증은 인력 수단대로 한다(docs/travel_modes_plan.md 5단계).
+    flexible_break True 면 휴게를 config break_rule 창(12~14시 중 1시간) 안에서 엔진이 고른다(지금 화면 규칙).
+                  False(기본)면 자료의 고정 휴게 시각 — 예전 결과와 비교용.
     align_pickup  escort 가 transit 일 때 병원동행 픽업창을 대중교통 시간에 맞춤(planner.data.align_escort_pickup).
                   None 이면 config escort_travel.align_pickup. 요청 고르기(select_escort=car)는 f0 창 그대로라 같은 요청이다.
     """
@@ -555,11 +558,11 @@ def run_experiment(data_dir: str | Path,
 
     for date in all_dates:
         if date not in cache:
-            # 실험은 예전 결과와 비교할 수 있게 휴게를 고정 시각으로 둔다(휴게 시나리오가 시각을 직접 정한다).
+            # 기본은 예전 결과와 비교할 수 있게 고정 휴게. flexible_break=True 면 화면과 같은 유연 휴게.
             cache[date] = load_day(d, date, travel=travel, transit_share=share,
-                                   worker_transit=wtab, align_pickup=align_main, flexible_break=False).as_instance()
+                                   worker_transit=wtab, align_pickup=align_main, flexible_break=flexible_break).as_instance()
             cache_sel[date] = (load_day(d, date, travel=travel_sel, transit_share=0,
-                                        align_pickup=align_sel, flexible_break=False).as_instance()
+                                        align_pickup=align_sel, flexible_break=flexible_break).as_instance()
                                if need_sel else cache[date])
         base = cache[date]
 

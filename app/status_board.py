@@ -182,7 +182,11 @@ def _trend(path_str: str) -> pd.DataFrame:
 
 from simulator.real_summary import latest_real_files  # noqa: E402
 
-_tf = latest_real_files(ROOT / "data" / "experiments").get(("base", "0.9"))
+# 지금 화면 규칙(휴게 12~14시 중 1시간, 엔진이 고름) 결과를 먼저, 없으면 예전 고정 휴게(모두 12시) 결과
+_real = latest_real_files(ROOT / "data" / "experiments")
+_tkey = "flex" if ("flex", "0.9") in _real else "base"
+_tf = _real.get((_tkey, "0.9"))
+_tbreak = {"flex": "휴게 12~14시 중 1시간(배정 화면과 같음)", "base": "휴게 모두 12시(예전 조건)"}[_tkey]
 if _tf is not None:
     import altair as alt
 
@@ -204,8 +208,8 @@ if _tf is not None:
             x=_x, y=_y, tooltip=_tip,
             color=alt.Color("방식:N", scale=alt.Scale(domain=["AI 최적화", "신청순 (지금)"], range=[_teal, _gray]),
                             legend=alt.Legend(orient="top", title=None)))
-        st.altair_chart((_area + _lines).properties(height=200), use_container_width=True)
-        st.caption(f"인력 바쁨(부하율 0.9) · 휴게 모두 12시 · 날마다 시드 {int(_t['n_seeds'].max())}개 평균 · "
+        st.altair_chart((_area + _lines).properties(height=200), width="stretch")
+        st.caption(f"인력 바쁨(부하율 0.9) · {_tbreak} · 날마다 시드 {int(_t['n_seeds'].max())}개 평균 · "
                    f"자세한 비교는 '효과 요약' · 출처 파일: {_tf.name}")
 
 # FR-03 먼저 볼 것
