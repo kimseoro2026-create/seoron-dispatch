@@ -593,9 +593,11 @@ def _unassigned_rows(d: dict) -> list[dict]:
         wt = worker_travels(inst_d, tmap)
     except Exception:
         tmap, wt = None, None
+    decided = _store.unassigned_decisions(date)
     rows = []
     for u in d["unassigned"]:
         r_ = req_by_id.get(u["request_id"])
+        dec = decided.get(u["request_id"])
         rows.append({
             "요청": u["request_id"],
             "서비스": SERVICE_KO.get(r_["service_type"], "") if r_ else "",
@@ -605,8 +607,30 @@ def _unassigned_rows(d: dict) -> list[dict]:
             "왜 못 맡았나": u.get("detail") or (explain(r_) if tmap is not None else "진단 불가"),
             "확실성": {"verified": "확인됨 (누가 맡아도 불가능)", "diagnostic": "추정",
                        "unknown": "미상"}.get(u.get("certainty"), u.get("certainty", "")),
+            "처리 결정": (dec["decision"] + (f" — {dec['memo']}" if dec["memo"] else "")) if dec else "아직 안 정함",
         })
     return rows
+
+
+def _decision_form(a: str, d: dict, urows: list[dict]) -> None:
+    """못 맡은 요청마다 담당자 처리 결정을 남긴다(AI 는 정하지 않는다). 결정은 방식과 상관없이 요청에 붙는다."""
+    from store.db import UNASSIGNED_DECISIONS
+    open_n = sum(1 for r_ in urows if r_["처리 결정"] == "아직 안 정함" or r_["처리 결정"].startswith("보류"))
+    with st.expander(f"못 맡은 요청 처리 결정 남기기 (아직 안 정함·보류 {open_n}건)", expanded=open_n > 0):
+        st.caption("어떻게 처리할지 정해 기록해 두면 '오늘의 현황'의 '먼저 볼 것'에서 빠집니다. "
+                   "'보류'는 아직 정하지 않은 것으로 남습니다. 기록은 모두 남고 나중에 바꿀 수 있습니다.")
+        label = {r_["요청"]: f"{r_['요청']} · {r_['서비스']} {r_['희망 시작']} · {r_['처리 결정']}" for r_ in urows}
+        c1, c2 = st.columns([3, 2])
+        rid = c1.selectbox("요청", list(label), format_func=label.get, key=f"dec_rid_{a}")
+        choice = c2.selectbox("처리 결정", list(UNASSIGNED_DECISIONS) + ["결정 지우기"], key=f"dec_choice_{a}")
+        c3, c4 = st.columns([3, 2])
+        memo = c3.text_input("메모 (예: 병원에 11시로 변경 문의, 딸이 동행)", key=f"dec_memo_{a}")
+        actor = c4.text_input("담당자", key=f"dec_actor_{a}")
+        if st.button("처리 결정 저장", key=f"dec_save_{a}", disabled=not actor.strip()):
+            _store.set_unassigned_decision(date, rid, None if choice == "결정 지우기" else choice,
+                                           memo=memo, actor=actor)
+            st.success(f"{rid}: {choice} 저장했습니다.")
+            st.rerun()
 
 
 def _render_day(a: str) -> None:
@@ -654,6 +678,7 @@ def _render_day(a: str) -> None:
         st.dataframe(pd.DataFrame(urows), width="stretch", hide_index=True)
         st.caption("'왜 못 맡았나'는 하루 일정이 빈 자격 인력에게 이 요청 하나만 넣어 본 결과입니다. "
                    "그래도 안 되면 '확인됨', 혼자라면 되는데 다른 일정 때문에 못 넣었으면 '추정'입니다.")
+        _decision_form(a, d, urows)
     else:
         st.success("못 맡은 요청이 없습니다.")
 

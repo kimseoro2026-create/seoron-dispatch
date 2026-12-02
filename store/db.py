@@ -39,6 +39,10 @@ SCHEMA_VERSION = 1
 
 # 카드 처리 → 요청 상태 (PRD 7장)
 CARD_ACTION_STATUS = {"확인 완료": "ready", "보류": "needs_review", "취소": "cancelled"}
+# 못 맡은 요청의 처리 결정(2026-12-03). AI 는 정하지 않는다. 담당자가 고르고 기록만 남긴다.
+# '보류'는 아직 결정하지 않은 것으로 센다(먼저 볼 것에 계속 보인다).
+UNASSIGNED_DECISIONS = ("시간 조정 요청", "다른 날로 옮김", "다른 기관·가족 연계", "근무 변경으로 해결", "보류")
+UNASSIGNED_OPEN = ("보류",)
 # 배정 조건 비교에서 뺄 필드: 확인할 때마다 바뀌지만 배정 조건은 아니다
 _NOT_CONDITION = {"requested_at"}
 
@@ -95,6 +99,9 @@ CREATE TABLE IF NOT EXISTS experiment_runs(
 CREATE TABLE IF NOT EXISTS places(
   node_id TEXT PRIMARY KEY, kind TEXT NOT NULL, item_id TEXT NOT NULL, lat REAL NOT NULL, lon REAL NOT NULL,
   location_source TEXT NOT NULL, payload_json TEXT NOT NULL, created_at TEXT NOT NULL, actor TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS unassigned_decisions(
+  service_date TEXT NOT NULL, request_id TEXT NOT NULL, decision TEXT NOT NULL, memo TEXT NOT NULL,
+  actor TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(service_date, request_id));
 CREATE TABLE IF NOT EXISTS audit_logs(
   id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT NOT NULL, action TEXT NOT NULL,
   entity_type TEXT NOT NULL, entity_id TEXT NOT NULL, service_date TEXT,
@@ -1043,6 +1050,37 @@ class Store:
             after = self._bump(con, service_date)
             self._audit(con, actor, "reset", "schedule", service_date, service_date, before, after,
                         {"released": n})
+
+    # ── 못 맡은 요청 처리 결정 ─────────────────────────────────────────────
+    def set_unassigned_decision(self, service_date: str, request_id: str, decision: str | None, *,
+                                actor: str, memo: str = "") -> None:
+        """못 맡은 요청을 어떻게 처리할지 담당자 결정을 남긴다. decision=None 이면 결정을 지운다. 모든 변경은 감사 기록."""
+        if decision is not None and decision not in UNASSIGNED_DECISIONS:
+            raise ValueError(f"알 수 없는 처리 결정: {decision}")
+        if not actor.strip():
+            raise ValueError("처리자가 필요합니다")
+        with self._tx(immediate=True) as con:
+            if decision is None:
+                con.execute("DELETE FROM unassigned_decisions WHERE service_date=? AND request_id=?",
+                            (service_date, request_id))
+            else:
+                con.execute("INSERT INTO unassigned_decisions(service_date, request_id, decision, memo, actor, updated_at)"
+                            " VALUES (?,?,?,?,?,?) ON CONFLICT(service_date, request_id) DO UPDATE SET"
+                            " decision=excluded.decision, memo=excluded.memo, actor=excluded.actor,"
+                            " updated_at=excluded.updated_at",
+                            (service_date, request_id, decision, memo.strip(), actor.strip(), _now()))
+            self._audit(con, actor.strip(), "unassigned:decision", "request", request_id, service_date,
+                        detail={"decision": decision, "memo": memo.strip()})
+
+    def unassigned_decisions(self, service_date: str) -> dict[str, dict]:
+        """그날 못 맡은 요청별 마지막 처리 결정 {request_id: {decision, memo, actor, updated_at}}."""
+        con = self._connect()
+        try:
+            rows = con.execute("SELECT * FROM unassigned_decisions WHERE service_date=?", (service_date,)).fetchall()
+        finally:
+            con.close()
+        return {r["request_id"]: {"decision": r["decision"], "memo": r["memo"], "actor": r["actor"],
+                                  "updated_at": r["updated_at"]} for r in rows}
 
     # ── 감사 기록 ──────────────────────────────────────────────────────────
     def audit(self, limit: int = 200) -> list[dict]:

@@ -21,7 +21,7 @@ import yaml
 from store import Store
 from store.status import (ALL_STATUSES, STATUS_CANCELLED, STATUS_CONFIRMED, STATUS_NEEDS_REVIEW,
                           STATUS_NOT_RUN, STATUS_PROPOSED, STATUS_UNASSIGNED, day_status, filter_rows,
-                          next_day_readiness, summarize)
+                          needs_decision, next_day_readiness, summarize)
 
 DATA = ROOT / "data" / "processed"
 KST = ZoneInfo("Asia/Seoul")
@@ -97,7 +97,9 @@ st.caption(f"집계 시각 {now.strftime('%Y-%m-%d %H:%M')} · 데이터: **가�
 run = status["run"]
 if run is None:
     st.info(f"{date}은(는) 지금 자료로 '{algorithm}' 계산을 한 기록이 없습니다. 그래서 확인된 요청은 '계산 전'으로 보입니다. "
-            "왼쪽 메뉴 '배정·승인'에서 이 날짜를 고르면 계산되고, 여기에서 제안·미배정이 보입니다.")
+            "아래 단추를 누르면 배정·승인 화면에서 이 날짜가 계산되고, 돌아오면 여기에서 제안·못 맡은 요청이 보입니다.")
+    if st.button(f"{date} 배정 계산하러 가기", key="go_calc", type="primary"):
+        _go_day(date)
 else:
     st.caption(f"기준 배정안: {algorithm} · 계산 실행 ID `{run['run_id']}` · 계산 시각 "
                f"{run['created_at'][:16].replace('T', ' ')}")
@@ -113,8 +115,10 @@ if _bad:
 
 # FR-03 먼저 볼 것(카드와 아래 표가 같은 목록을 센다)
 order = {"시간 지남": 0, "임박": 1}
-first = [r for r in rows if r["urgent"] or r["status"] == STATUS_CANCELLED
-         or (r["priority"] >= 2 and r["status"] in (STATUS_UNASSIGNED, STATUS_NEEDS_REVIEW))]
+# 못 맡은 요청은 담당자가 처리 결정을 남기면(보류 제외) 먼저 볼 것에서 뺀다.
+first = [r for r in rows if (r["urgent"] and (r["status"] != STATUS_UNASSIGNED or needs_decision(r)))
+         or r["status"] == STATUS_CANCELLED
+         or (r["priority"] >= 2 and (r["status"] == STATUS_NEEDS_REVIEW or needs_decision(r)))]
 first.sort(key=lambda r: (order.get(r["urgent"], 2), -r["priority"], r["latest_start_min"]))
 
 # FR-02 큰 숫자 카드 (표에 보이는 행으로 센다 → 아래 표와 숫자가 같다)
@@ -140,15 +144,17 @@ if next_date:
         if not nd["run"]:
             tone, msg = "⚠️", (f"아직 배정 계산을 하지 않았습니다. 요청 {nd['total']}건"
                               + (f"(자료 확인 필요 {nd['review']}건)" if nd["review"] else ""))
-        elif nd["proposed"] or nd["unassigned"] or nd["review"]:
+        elif nd["proposed"] or nd["undecided"] or nd["review"]:
             parts = [f"확정 **{nd['confirmed']}건**", f"아직 확정 안 됨 **{nd['proposed']}건**"]
             if nd["unassigned"]:
-                parts.append(f"못 맡은 요청 **{nd['unassigned']}건**(처리 결정 필요)")
+                parts.append(f"못 맡은 요청 **{nd['unassigned']}건**"
+                             + (f"(처리 결정 필요 {nd['undecided']}건)" if nd["undecided"] else "(모두 처리 결정함)"))
             if nd["review"]:
                 parts.append(f"자료 확인 필요 {nd['review']}건")
             tone, msg = "⚠️", " · ".join(parts)
         else:
-            tone, msg = "✅", f"모두 확정했습니다. 확정 {nd['confirmed']}건, 어르신 {nd['confirmed_people']}명"
+            tone, msg = "✅", (f"모두 확정했습니다. 확정 {nd['confirmed']}건, 어르신 {nd['confirmed_people']}명"
+                              + (f" · 못 맡은 {nd['unassigned']}건은 처리 결정함" if nd["unassigned"] else ""))
         left.markdown(f"{tone} **내일({next_date}) 확정 현황** — {msg}")
         left.caption("원칙: 그날 일정은 전날까지 확정합니다. 그래야 인력과 이동 담당자가 전날 준비를 끝냅니다.")
         if right.button("내일 배정·승인", key="go_next", width="stretch",
@@ -247,11 +253,13 @@ else:
         "희망 시작": f"{_hhmm(r['earliest_start_min'])}~{_hhmm(r['latest_start_min'])}",
         "상태": r["status"], "왜 먼저 보나": _why(r),
         "못 맡은 이유": r.get("detail") or REASON_KO.get(r["reason"], r["reason"] or ""),
+        "처리 결정": r.get("decision") or ("아직 안 정함" if r["status"] == STATUS_UNASSIGNED else ""),
     } for r in first]), hide_index=True, width="stretch")
     if any(r["status"] == STATUS_UNASSIGNED for r in first):
         st.caption("'못 맡은 이유'에 '누구도 맡을 수 없음'이 있으면 근무·휴게 규칙상 어느 인력도 할 수 없는 요청입니다. "
                    "어르신·병원과 시간 조정, 다른 기관·가족 연계, 그날 근무 변경 중에서 정해 주세요. "
-                   "'자리가 없음'이면 다른 요청과 바꾸거나 인력을 더 넣으면 됩니다.")
+                   "'자리가 없음'이면 다른 요청과 바꾸거나 인력을 더 넣으면 됩니다. "
+                   "정한 내용은 배정·승인 화면 '못 맡은 요청 처리 결정 남기기'에 기록하면 여기서 빠집니다.")
     if st.button(f"{date} 배정·승인에서 처리하기", key="go_first"):
         _go_day(date)
 cfg = yaml.safe_load((ROOT / "config" / "region.yaml").read_text(encoding="utf-8"))
@@ -272,6 +280,8 @@ else:
         "예약": _hhmm(r["appointment_min"]), "상태": r["status"], "인력": r["worker_id"] or "",
         "도착": _hhmm(r["arrive_min"]),
         "못 맡은 이유": r.get("detail") or REASON_KO.get(r["reason"], r["reason"] or ""),
+        "처리 결정": (r["decision"] + (f" — {r['decision_memo']}" if r.get("decision_memo") else ""))
+                     if r.get("decision") else "",
         "임박": r["urgent"], "출처": r["source"],
     } for r in sorted(rows, key=lambda r: (ALL_STATUSES.index(r["status"]), r["latest_start_min"]))]),
         hide_index=True, width="stretch")

@@ -1,0 +1,36 @@
+"""화면에서 못 맡은 요청 처리 결정을 남기면 오늘의 현황 '먼저 볼 것'에서 빠진다(2026-12-03)."""
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+DATA = ROOT / "data" / "processed"
+pytestmark = pytest.mark.skipif(not (DATA / "requests.csv").exists(), reason="생성 데이터 없음")
+DAY = "2026-12-04"
+
+
+def test_save_decision_on_day_page_then_status_board(_temp_store, monkeypatch):
+    monkeypatch.setenv("SEORON_TODAY", "2026-12-03")
+    from streamlit.testing.v1 import AppTest
+    day = AppTest.from_file(str(ROOT / "app" / "day_compare.py"), default_timeout=300)
+    day.session_state["goto_date"] = DAY
+    day.run()
+    assert not day.exception, [e.message for e in day.exception]
+    rid = day.selectbox(key="dec_rid_AI 최적화").value
+    day.selectbox(key="dec_choice_AI 최적화").set_value("다른 기관·가족 연계")
+    day.text_input(key="dec_memo_AI 최적화").input("딸이 동행")
+    day.text_input(key="dec_actor_AI 최적화").input("김담당").run()
+    day.button(key="dec_save_AI 최적화").click().run()
+    assert not day.exception, [e.message for e in day.exception]
+
+    from store import Store
+    assert Store(_temp_store).unassigned_decisions(DAY)[rid]["decision"] == "다른 기관·가족 연계"
+
+    board = AppTest.from_file(str(ROOT / "app" / "status_board.py"), default_timeout=300)
+    board.run()
+    assert not board.exception, [e.message for e in board.exception]
+    board.sidebar.selectbox(key="status_date").set_value(DAY).run()
+    first = next((d.value for d in board.dataframe if "왜 먼저 보나" in d.value.columns), None)
+    assert first is None or rid not in set(first["요청"])
+    table = next(d.value for d in board.dataframe if "출처" in d.value.columns)
+    assert table.loc[table["요청"] == rid, "처리 결정"].iloc[0].startswith("다른 기관·가족 연계")

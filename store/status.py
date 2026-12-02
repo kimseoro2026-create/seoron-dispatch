@@ -46,6 +46,7 @@ def day_status(store, data_dir: str | Path, service_date: str, *, algorithm: str
     unassigned = {u["request_id"]: u for u in (run["unassigned"] if run else [])}
 
     explain = _explainer(inst.as_instance())
+    decisions = store.unassigned_decisions(service_date)
     rows = []
     for r in inst.requests:
         rid = r["request_id"]
@@ -62,7 +63,10 @@ def day_status(store, data_dir: str | Path, service_date: str, *, algorithm: str
             u = unassigned.get(rid) or {}
             reason = u.get("reason")
             detail = u.get("detail") or explain(r)     # 예전 계산 기록엔 설명이 없다 → 그 자리에서 진단
-        rows.append(_row(r, status, worker, arrive, reason, detail))
+        row = _row(r, status, worker, arrive, reason, detail)
+        if status == STATUS_UNASSIGNED and rid in decisions:
+            row["decision"], row["decision_memo"] = decisions[rid]["decision"], decisions[rid]["memo"]
+        rows.append(row)
 
     for q in store.requests():
         if q["service_date"] != service_date or q["status"] not in ("draft", "needs_review", "cancelled"):
@@ -110,6 +114,7 @@ def next_day_readiness(store, data_dir: str | Path, service_date: str, *, algori
     c = summarize(st["rows"])
     return {"date": service_date, "run": st["run"] is not None, "total": c["total"],
             "confirmed": c[STATUS_CONFIRMED], "proposed": c[STATUS_PROPOSED], "unassigned": c[STATUS_UNASSIGNED],
+            "undecided": sum(1 for r in st["rows"] if needs_decision(r)),
             "not_run": c[STATUS_NOT_RUN], "review": c[STATUS_NEEDS_REVIEW],
             "confirmed_people": c["confirmed_people"],
             "people": len({r["beneficiary_id"] for r in st["rows"] if r["status"] != STATUS_CANCELLED})}
@@ -121,7 +126,13 @@ def _row(r: dict, status: str, worker, arrive, reason, detail: str = "") -> dict
             "priority_reason": r.get("priority_reason") or "", "earliest_start_min": r["earliest_start_min"],
             "latest_start_min": r["latest_start_min"], "appointment_min": r.get("appointment_min"),
             "status": status, "worker_id": worker, "arrive_min": arrive, "reason": reason,
-            "detail": detail or "", "source": _source(r["request_id"])}
+            "detail": detail or "", "decision": "", "decision_memo": "", "source": _source(r["request_id"])}
+
+
+def needs_decision(row: dict) -> bool:
+    """못 맡은 요청인데 담당자 처리 결정이 없거나 '보류'인가."""
+    from store.db import UNASSIGNED_OPEN
+    return row["status"] == STATUS_UNASSIGNED and (not row.get("decision") or row["decision"] in UNASSIGNED_OPEN)
 
 
 def _last_reason(store, request_id: str) -> str | None:

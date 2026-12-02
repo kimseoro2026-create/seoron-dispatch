@@ -147,3 +147,18 @@ def test_next_day_readiness_counts(store):
     store.approve(DATE, inst.as_instance(), r.assignments, [Decision(first["request_id"], ACCEPT)], expected_version=0)
     nd = next_day_readiness(store, DATA, DATE, algorithm="신청순")
     assert nd["confirmed"] == 1 and nd["proposed"] == len(r.assignments) - 1
+
+
+def test_decided_unassigned_no_longer_needs_decision(store):
+    from store.status import needs_decision, next_day_readiness
+    _inst, r = _run_and_record(store)
+    if not r.unassigned:
+        pytest.skip("이 날짜는 못 맡은 요청이 없음")
+    rid = r.unassigned[0].request_id
+    assert next_day_readiness(store, DATA, DATE, algorithm="신청순")["undecided"] == len(r.unassigned)
+    store.set_unassigned_decision(DATE, rid, "시간 조정 요청", memo="11시로 문의", actor="A")
+    row = next(x for x in day_status(store, DATA, DATE, algorithm="신청순")["rows"] if x["request_id"] == rid)
+    assert row["decision"] == "시간 조정 요청" and row["decision_memo"] == "11시로 문의" and not needs_decision(row)
+    assert next_day_readiness(store, DATA, DATE, algorithm="신청순")["undecided"] == len(r.unassigned) - 1
+    store.set_unassigned_decision(DATE, rid, "보류", actor="A")       # 보류는 아직 결정 안 한 것
+    assert next_day_readiness(store, DATA, DATE, algorithm="신청순")["undecided"] == len(r.unassigned)
