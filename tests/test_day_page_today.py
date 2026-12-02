@@ -61,3 +61,16 @@ def test_ai_plan_first_others_folded(monkeypatch, _temp_store):
     next(t for t in at.toggle if t.label == "다른 방법의 일정도 보기").set_value(True).run()
     assert not at.exception, [e.message for e in at.exception]
     assert [t.label for t in at.tabs] == ["AI 최적화", "신청순", "근거리"]
+
+
+def test_metrics_show_out_of_totals(monkeypatch, _temp_store):
+    """숫자 칸에 '몇 명 중 / 몇 건 중'이 바로 보이고, 맡은 + 못 맡은 = 들어온 요청이다(계산값에서)."""
+    monkeypatch.setenv("SEORON_TODAY", "2026-12-02")
+    at = _day_page().run()
+    assert not at.exception, [e.message for e in at.exception]
+    m = {x.label: x for x in at.metric[:3]}
+    got = int(m["맡은 요청"].value.rstrip("건"))
+    miss = int(m["못 맡은 요청"].value.rstrip("건"))
+    total = int(m["맡은 요청"].delta.split()[1].rstrip("건"))
+    assert got + miss == total
+    assert m["제때 돌봄받는 어르신"].delta.startswith("요청한 ") and m["못 맡은 요청"].delta.startswith("못 받은 어르신 ")

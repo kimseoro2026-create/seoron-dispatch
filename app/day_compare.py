@@ -415,10 +415,21 @@ if results:
         _d = results[AI]
         n_ai, tot_ai = served_n[AI]
         c1, c2, c3 = st.columns(3)
-        c1.metric("제때 돌봄받는 어르신", f"{n_ai}명",
-                  help=f"요청이 있던 어르신 {tot_ai}명 중. 같은 분이 2건을 받아도 1명으로 셉니다.")
-        c2.metric("맡은 요청", f"{len(_d['assignments'])}건", help=f"이 날 요청 {len(_d['inst'].requests)}건 중")
-        c3.metric("못 맡은 요청", f"{len(_d['unassigned'])}건", help="이유는 아래 ② 맨 아래 목록에서 봅니다.")
+        # '몇 명 중 / 몇 건 중'을 숫자 칸에 바로 보인다(12/02 사용자: 44건인데 왜 41명인지, 합이 68건인지 헷갈림).
+        _n_req = len(_d["inst"].requests)
+        _rb = {r["request_id"]: r["beneficiary_id"] for r in _d["inst"].requests}
+        _una_people = len({_rb[u["request_id"]] for u in _d["unassigned"] if u["request_id"] in _rb})
+        c1.metric("제때 돌봄받는 어르신", f"{n_ai}명", delta=f"요청한 {tot_ai}명 중", delta_color="off",
+                  delta_arrow="off",
+                  help="같은 분이 하루에 2건을 받아도 1명으로 셉니다. 그래서 맡은 요청 건수보다 적을 수 있습니다.")
+        c2.metric("맡은 요청", f"{len(_d['assignments'])}건", delta=f"들어온 {_n_req}건 중", delta_color="off",
+                  delta_arrow="off", help="한 어르신이 2건(예: 병원동행과 가사지원)을 낸 날도 있습니다.")
+        c3.metric("못 맡은 요청", f"{len(_d['unassigned'])}건", delta=f"못 받은 어르신 {tot_ai - n_ai}명",
+                  delta_color="off", delta_arrow="off",
+                  help="맡은 요청 + 못 맡은 요청 = 들어온 요청. "
+                       + (f"못 맡은 요청은 어르신 {_una_people}명의 것인데, 그중 {_una_people - (tot_ai - n_ai)}명은 "
+                          "다른 요청 1건은 받았습니다. " if _una_people > tot_ai - n_ai else "")
+                       + "이유는 아래 ② 맨 아래 목록에서 봅니다.")
         if base:
             n_b = served_n[base][0]
             diff = n_ai - n_b
