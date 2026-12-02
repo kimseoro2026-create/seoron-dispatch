@@ -188,7 +188,7 @@ def run_joint_experiment(data_dir: str | Path, cfg: JointConfig, *, n_days: int 
     rows = []
     on = JointConfig(**{**asdict(cfg), "enabled": True})
     for day in service_dates(d)[: max(1, n_days)]:
-        base = load_day(d, day, travel=travel).as_instance()
+        base = load_day(d, day, travel=travel, flexible_break=False).as_instance()
         joint, pairs = build_joint_instance(base, bens, on)
         _, excluded = find_pairs(base, bens, on)
         by_id = {r["request_id"]: r for r in base["requests"]}

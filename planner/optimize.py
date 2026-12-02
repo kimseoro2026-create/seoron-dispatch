@@ -226,7 +226,7 @@ def optimize(instance: dict, time_limit_sec: int = TIME_LIMIT_SEC,
         time_dim.CumulVar(manager.NodeToIndex(rnode(i))).SetRange(lo, hi)
 
     # ── 휴게: 고정 시각 구간. 서비스·이동과 겹치지 않는다 ─────────────────
-    # 휴게는 시각이 정해져 있으므로(break_start_min), '그 구간에 일(점유·이동)을 하지 않는다'로 충분하다.
+    # 휴게 시각(인력별 변수, 창 안)이 정해지면 '그 구간에 일(점유·이동)을 하지 않는다'로 충분하다.
     # 구간이 대기(slack)나 근무 시작 전·종료 후에 놓이면 휴게가 보장된다. 검증기 기준과 같다.
     # 노드 i(점유 svc, 다음 노드까지 이동)마다 두 가지를 직접 제약한다:
     #   (A) 점유가 휴게와 겹치지 않음:  cumul(i) + svc ≤ 휴게 시작  또는  cumul(i) ≥ 휴게 끝
@@ -248,16 +248,21 @@ def optimize(instance: dict, time_limit_sec: int = TIME_LIMIT_SEC,
 
     if any(has_break):
         far = -10 ** 6      # 수행하지 않는 노드(차량 −1)는 제약이 저절로 성립하도록 아주 이른 휴게로 둔다
-        b_starts = [far] + [int(w["break_start_min"]) if hb else far
-                            for w, hb in zip(workers, has_break)]
-        b_ends = [far] + [int(w["break_start_min"]) + int(w["break_minutes"]) if hb else far
-                          for w, hb in zip(workers, has_break)]
+        # 2026-12-03: 휴게 시작은 인력마다 창(break_start_min ~ break_latest_min) 안에서 고르는 변수다.
+        # 창이 한 점이면 예전 고정 휴게와 같다. 최종 시각은 아래 재계산(_try_assign)이 다시 정하고 검증기가 확인한다.
+        from planner.breaks import window as break_window
+        b_vars = [solver.IntVar(far, far, "brk_none")]
+        b_lens = [0]
+        for k, (w, hb) in enumerate(zip(workers, has_break)):
+            lo_b, hi_b, len_b = break_window(w)
+            b_vars.append(solver.IntVar(lo_b, hi_b, f"brk{k}") if hb else solver.IntVar(far, far, f"brk{k}"))
+            b_lens.append(len_b if hb else 0)
         for ix in range(size):
             if routing.IsEnd(ix):
                 continue
             veh1 = routing.VehicleVar(ix) + 1
-            b_s = solver.Element(b_starts, veh1)
-            b_e = solver.Element(b_ends, veh1)
+            b_s = solver.Element(b_vars, veh1)
+            b_e = b_s + solver.Element(b_lens, veh1)
             cum, tr, sl = time_dim.CumulVar(ix), time_dim.TransitVar(ix), time_dim.SlackVar(ix)
             svc = node_visit[ix]
             if svc > 0:
@@ -271,6 +276,8 @@ def optimize(instance: dict, time_limit_sec: int = TIME_LIMIT_SEC,
             routing.AddVariableMinimizedByFinalizer(time_dim.CumulVar(ix))
         for k in range(W):
             routing.AddVariableMinimizedByFinalizer(time_dim.CumulVar(routing.End(k)))
+        for v in b_vars[1:]:
+            routing.AddVariableMinimizedByFinalizer(v)
 
     # ── 같은 어르신 겹침 금지(2026-12-02, 검증기 C8) ───────────────────────
     # 한 어르신의 두 요청이 둘 다 수행되면, 하나가 끝난 뒤 다른 하나가 시작해야 한다(인력이 달라도).
@@ -424,9 +431,7 @@ def optimize(instance: dict, time_limit_sec: int = TIME_LIMIT_SEC,
                     continue
                 leg = int(round(_legs(st, tmap)[(st.cursor, req["home_node"])]))
                 end, span = _occupancy(req, tmap, t)
-                st.work_min += leg + span
-                st.cursor = req["home_node"]
-                st.free = int(end)
+                st.commit(req["home_node"], int(t) - leg, end, leg + span)
                 seen.add(i)
                 out.append({"request_id": req["request_id"], "worker_id": workers[k]["worker_id"],
                             "arrive_min": int(t)})
@@ -596,9 +601,7 @@ def _repair(instance: dict, assignments: list[dict], dropped_ids: list[str],
             end, span = _occupancy(req, travel, int(a["arrive_min"]))
             if end is None:
                 continue
-            st.work_min += leg + span
-            st.cursor = req["home_node"]
-            st.free = int(end)
+            st.commit(req["home_node"], int(a["arrive_min"]) - leg, end, leg + span)
 
     # 버려진 요청을 우선순위·마감 순으로 다시 시도
     cand = [reqs[r] for r in dropped_ids if r in reqs]
@@ -625,9 +628,7 @@ def _repair(instance: dict, assignments: list[dict], dropped_ids: list[str],
         end, span = _occupancy(req, travel, t)
         if end is None:
             continue
-        st.work_min += leg + span
-        st.cursor = req["home_node"]
-        st.free = int(end)
+        st.commit(req["home_node"], int(t) - leg, end, leg + span)
         added.append({"request_id": req["request_id"],
                       "worker_id": st.worker["worker_id"], "arrive_min": t})
 

@@ -1,0 +1,43 @@
+"""휴게 시각 고르기 — 휴게는 정해진 창 안 어디든 1번(2026-12-03).
+
+근무 규정(2026-11-22 사용자 확인): 휴게는 12~14시 중 1시간. 인력 dict 에
+  break_start_min   휴게를 시작할 수 있는 가장 이른 시각
+  break_latest_min  가장 늦은 시각(없으면 break_start_min 과 같다 = 예전처럼 고정)
+  break_minutes     휴게 길이
+휴게 중에는 이동도 서비스도 하지 않는다. 대기(다음 일을 기다리며 쉬는 시간)는 그 자체로 휴게가 될 수 있다.
+병원 대기는 휴게로 치지 않는다(병원동행 점유 구간 전체가 일).
+"""
+from __future__ import annotations
+
+from typing import Iterable
+
+
+def window(worker: dict) -> tuple[int, int, int]:
+    """(가장 이른 시작, 가장 늦은 시작, 길이)."""
+    lo = int(worker["break_start_min"])
+    hi = int(worker.get("break_latest_min", lo) if worker.get("break_latest_min") is not None else lo)
+    return lo, hi, int(worker.get("break_minutes") or 0)
+
+
+def slot(busy: Iterable[tuple[int, int]], worker: dict) -> int | None:
+    """일하는 구간(busy: [(시작, 끝)], 이동 포함)과 겹치지 않는 가장 이른 휴게 시작. 없으면 None.
+    휴게가 0분이면 언제나 가능하므로 휴게창 시작을 돌려준다."""
+    lo, hi, dur = window(worker)
+    if dur <= 0:
+        return lo
+    # 근무시간 경계는 보지 않는다(예전 고정 휴게와 같은 의미: 근무 밖 휴게는 일과 겹치지 않으면 지켜진 것).
+    # 유연 휴게창은 apply_break_window 가 근무시간 안일 때만 만든다.
+    segs = sorted((int(s), int(e)) for s, e in busy if e > s)
+    for b in [lo] + [e for _, e in segs if lo < e <= hi]:
+        if all(not (s < b + dur and b < e) for s, e in segs):
+            return b
+    return None
+
+
+def label(worker: dict) -> str:
+    """화면용: '12:00부터 60분' 또는 '12:00~14:00 중 60분'."""
+    lo, hi, dur = window(worker)
+    hm = lambda m: f"{m // 60:02d}:{m % 60:02d}"  # noqa: E731
+    if hi == lo:
+        return f"{hm(lo)}부터 {dur}분"
+    return f"{hm(lo)}~{hm(hi + dur)} 중 {dur}분"

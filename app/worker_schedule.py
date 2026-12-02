@@ -64,6 +64,7 @@ if not jobs:
     st.stop()
 
 from planner.baseline import _occupancy  # noqa: E402
+from planner.breaks import label as break_label  # noqa: E402
 from planner.data import load_day  # noqa: E402
 
 inst = load_day(DATA, date, **store.day_inputs(date))
@@ -71,7 +72,7 @@ by_id = {r["request_id"]: r for r in inst.requests}
 worker = next((w for w in inst.workers if w["worker_id"] == wid), None)
 if worker is not None:
     st.markdown(f"**근무** {_hhmm(worker['shift_start_min'])}~{_hhmm(worker['shift_end_min'])} · "
-                f"**휴게** {_hhmm(worker['break_start_min'])}부터 {worker['break_minutes']}분")
+                f"**휴게** {break_label(worker)}")
 rows, missing = [], []
 for j in jobs:
     r = by_id.get(j["request_id"])

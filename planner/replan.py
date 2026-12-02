@@ -99,8 +99,8 @@ def _resequence(worker: dict, fixed: list[dict], flex: list[dict], by_id: dict, 
         t = int(j["arrive_min"])
         end, span = _occupancy(req, travel, t)
         leg = travel.get((st.cursor, req["home_node"]))
-        st.work_min += (int(round(leg)) if leg is not None else 0) + span
-        st.cursor, st.free = req["home_node"], int(end if end is not None else t)
+        leg = int(round(leg)) if leg is not None else 0
+        st.commit(req["home_node"], t - leg, end if end is not None else t, leg + span)
         kept.append({"request_id": j["request_id"], "worker_id": worker["worker_id"], "arrive_min": t})
     st.free = max(st.free, t0)
     retimed, displaced = [], []
@@ -118,8 +118,8 @@ def _resequence(worker: dict, fixed: list[dict], flex: list[dict], by_id: dict, 
                 retimed.append(j["request_id"])
         end, span = _occupancy(req, travel, t)
         leg = travel.get((st.cursor, req["home_node"]))
-        st.work_min += (int(round(leg)) if leg is not None else 0) + span
-        st.cursor, st.free = req["home_node"], int(end)
+        leg = int(round(leg)) if leg is not None else 0
+        st.commit(req["home_node"], int(t) - leg, end, leg + span)
         kept.append({"request_id": j["request_id"], "worker_id": worker["worker_id"], "arrive_min": int(t)})
     return kept, retimed, displaced
 
@@ -206,10 +206,17 @@ def plan_event(instance: dict, confirmed: list[dict], ev: dict, *, refill: bool 
         updated = [rid]
         w = workers[wid]
         end, _span = _occupancy(r, travel, int(mine["arrive_min"]))
-        brk_s, brk_e = int(w["break_start_min"]), int(w["break_start_min"]) + int(w["break_minutes"])
-        if end is not None and int(mine["arrive_min"]) < brk_e and brk_s < end:
-            return blocked(f"연장하면 {rid} 돌봄이 {_hhmm(end)}에 끝나 {wid}의 휴게({_hhmm(brk_s)}~{_hhmm(brk_e)})와 겹칩니다. "
-                           "지금 어르신 돌봄을 먼저 지키되, 휴게를 어떻게 옮길지는 담당자가 정해 주세요.")
+        from planner.breaks import label as break_label, slot as break_slot
+        if end is not None and int(w.get("break_minutes") or 0) > 0:
+            spans = [(int(mine["arrive_min"]), int(end))]
+            for a in sched:
+                if a["worker_id"] == wid and a["request_id"] != rid:
+                    e2, _s2 = _occupancy(by_id[a["request_id"]], travel, int(a["arrive_min"]))
+                    if e2 is not None:
+                        spans.append((int(a["arrive_min"]), int(e2)))
+            if break_slot(spans, w) is None:
+                return blocked(f"연장하면 {rid} 돌봄이 {_hhmm(end)}에 끝나 {wid}의 휴게({break_label(w)})를 넣을 자리가 없습니다. "
+                               "지금 어르신 돌봄을 먼저 지키되, 휴게를 어떻게 옮길지는 담당자가 정해 주세요.")
         if end is not None and end > int(w["shift_end_min"]):
             return blocked(f"연장하면 {rid} 돌봄이 {_hhmm(end)}에 끝나 {wid}의 근무 끝({_hhmm(w['shift_end_min'])})을 넘깁니다. "
                            "초과근무 여부는 담당자가 정해 주세요.")

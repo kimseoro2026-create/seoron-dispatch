@@ -49,6 +49,7 @@ def set_escort_break(instance: dict, start: int) -> dict:
             if not lo <= int(start) <= hi:
                 raise ValueError(f"{w['worker_id']} 휴게 시작 {start}분이 근무시간 밖입니다")
             w["break_start_min"] = int(start)
+            w.pop("break_latest_min", None)     # 시각을 정했으니 고정 휴게
         workers.append(w)
     return dict(instance, workers=workers)
 
@@ -72,6 +73,8 @@ def move_shifts(instance: dict, minutes: int, every: int = 1) -> dict:
             b = w.get("break_start_min")
             if b is not None and not lo <= int(b) <= hi - int(w.get("break_minutes") or 0):
                 w["break_start_min"] = int(b) + int(minutes)
+                if w.get("break_latest_min") is not None:
+                    w["break_latest_min"] = int(w["break_latest_min"]) + int(minutes)
         workers.append(w)
     return dict(instance, workers=workers)
 

@@ -222,6 +222,7 @@ def stagger_breaks(instance: dict, starts: Iterable[int] = DEFAULT_BREAK_STARTS)
         if not lo <= s <= hi:
             raise ValueError(f"{w['worker_id']} 휴게 시작 {s}분이 근무시간 밖입니다")
         w["break_start_min"] = s
+        w.pop("break_latest_min", None)     # 시각을 정했으니 고정 휴게
         workers.append(w)
     return dict(instance, workers=workers)
 
@@ -554,10 +555,11 @@ def run_experiment(data_dir: str | Path,
 
     for date in all_dates:
         if date not in cache:
+            # 실험은 예전 결과와 비교할 수 있게 휴게를 고정 시각으로 둔다(휴게 시나리오가 시각을 직접 정한다).
             cache[date] = load_day(d, date, travel=travel, transit_share=share,
-                                   worker_transit=wtab, align_pickup=align_main).as_instance()
+                                   worker_transit=wtab, align_pickup=align_main, flexible_break=False).as_instance()
             cache_sel[date] = (load_day(d, date, travel=travel_sel, transit_share=0,
-                                        align_pickup=align_sel).as_instance()
+                                        align_pickup=align_sel, flexible_break=False).as_instance()
                                if need_sel else cache[date])
         base = cache[date]
 

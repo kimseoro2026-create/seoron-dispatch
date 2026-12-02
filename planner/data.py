@@ -240,7 +240,8 @@ def load_day(data_dir: str | Path, service_date: str,
              transit_share: float | None = None,
              worker_transit: dict | None = None,
              align_pickup: bool | None = None,
-             extra_places: list[dict] | None = None) -> DayInstance:
+             extra_places: list[dict] | None = None,
+             flexible_break: bool | None = None) -> DayInstance:
     """하루치 instance 를 만든다.
 
     travel 을 주지 않으면 그날 필요한 노드만으로 추정 행렬을 만든다.
@@ -257,6 +258,8 @@ def load_day(data_dir: str | Path, service_date: str,
                   config 동행 수단이 transit 이고 escort_travel.align_pickup 이 켜져 있을 때만. 요청 카드는 그대로.
     extra_places: 담당자가 새로 등록한 어르신 집·병원 [{node_id, lat, lon}] (저장소 places). 이동시간 행렬에 없으므로
                   그날 쓰는 구간만 좌표로 추정해 채운다(source=estimate, 행렬 추정과 같은 식).
+    flexible_break: 휴게를 규정 창(config simulation.break_rule, 12~14시) 안 어디든 1번으로 둔다(apply_break_window).
+                    None 이면 config break_rule.flexible. False 면 예전처럼 break_start_min 고정.
     """
     d = Path(data_dir)
     req = pd.read_csv(d / "requests.csv", dtype={"request_id": str, "beneficiary_id": str})
@@ -264,6 +267,10 @@ def load_day(data_dir: str | Path, service_date: str,
     workers = _workers(d)
     if worker_profiles or day_shifts:
         workers = apply_worker_settings(workers, service_date, worker_profiles or {}, day_shifts or {})
+    if flexible_break is None:
+        flexible_break = break_rule()[2]
+    if flexible_break:
+        workers = apply_break_window(workers)
     requests = [_request(r) for r in req.itertuples()]
     cards = [dict(c) for c in (extra_requests or []) if c.get("service_date") == service_date]
     if cards:
@@ -445,6 +452,33 @@ def fill_extra_worker_transit(data_dir: str | Path, worker_transit: dict, travel
         return worker_transit
     out = dict(worker_transit)
     out.update(add)
+    return out
+
+
+def break_rule() -> tuple[int, int, bool]:
+    """config simulation.break_rule → (창 시작 분, 창 끝 분, 유연 여부). 없으면 12~14시, 유연."""
+    import yaml
+    p = Path(__file__).resolve().parent.parent / "config" / "region.yaml"
+    rule = ((yaml.safe_load(p.read_text(encoding="utf-8")) or {}).get("simulation") or {}).get("break_rule") or {}
+    hm = lambda t: int(str(t)[:2]) * 60 + int(str(t)[3:5])  # noqa: E731
+    return hm(rule.get("window_start", "12:00")), hm(rule.get("window_end", "14:00")), bool(rule.get("flexible", True))
+
+
+def apply_break_window(workers: list[dict], window: tuple[int, int] | None = None) -> list[dict]:
+    """휴게를 규정 창 안 어디든 1번으로 바꾼 인력 목록(2026-12-03, 근무 규정: 12~14시 중 1시간).
+
+    break_start_min = 창 시작, break_latest_min = 창 끝 − 휴게 길이. 실제 휴게 시각은 엔진이 일정에 맞춰 고르고
+    검증기가 창 안 빈 시간을 다시 찾는다. 원래 휴게가 창 밖이거나(개별 계약) 창이 휴게보다 짧으면 고정 그대로 둔다.
+    """
+    lo, hi = window or break_rule()[:2]
+    out = []
+    for w in workers:
+        w = dict(w)
+        dur = int(w.get("break_minutes") or 0)
+        b = int(w["break_start_min"])
+        if dur > 0 and lo <= b and b + dur <= hi and lo + dur <= hi                 and lo >= int(w["shift_start_min"]) and hi <= int(w["shift_end_min"]):
+            w["break_start_min"], w["break_latest_min"] = lo, hi - dur
+        out.append(w)
     return out
 
 

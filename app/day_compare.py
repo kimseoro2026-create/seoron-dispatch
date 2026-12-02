@@ -494,7 +494,11 @@ def _segments(worker_id: str, w: dict, timelines: list[dict]) -> list[tuple[int,
     (중복을 먼저 지우고 칠해야 한다). 우선순위: 서비스 > 이동 > 휴게 > 빈 시간.
     """
     shift_s, shift_e = int(w["shift_start_min"]), int(w["shift_end_min"])
-    brk_s = int(w["break_start_min"])
+    # 휴게는 12~14시 중 1시간(2026-12-03). 이 인력 일정에서 창 안 가장 이른 빈 1시간을 휴게로 칠한다(검증기와 같은 규칙).
+    from planner.breaks import slot as break_slot
+    mine = [t for t in timelines if t.get("worker_id") == worker_id]
+    brk_s = break_slot([(int(t["arrive_min"]) - int(t["travel_min"]), int(t["end_min"])) for t in mine], w)
+    brk_s = int(w["break_start_min"]) if brk_s is None else brk_s
     brk_e = brk_s + int(w["break_minutes"])
     span = max(1, shift_e - shift_s)
     rank = {"빈 시간": 0, "휴게": 1, "이동": 2, "가사지원": 3, "병원동행": 4}

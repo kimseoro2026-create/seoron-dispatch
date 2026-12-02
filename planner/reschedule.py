@@ -318,8 +318,6 @@ def _fits_at(st: _State, req: dict, travel: dict, t: int) -> bool:
     leg = int(round(leg))
     depart = t - leg
     shift_start, shift_end = int(w["shift_start_min"]), int(w["shift_end_min"])
-    brk_s = int(w["break_start_min"])
-    brk_e = brk_s + int(w["break_minutes"])
     cap = int(w.get("max_work_minutes") or 0)
 
     if depart < st.free or depart < shift_start:
@@ -330,10 +328,9 @@ def _fits_at(st: _State, req: dict, travel: dict, t: int) -> bool:
     end, span = _occupancy(req, travel, t)
     if end is None or end > shift_end:
         return False
-    if depart < brk_e and brk_s < t:        # 이동이 휴게와 겹침
-        return False
-    if t < brk_e and brk_s < end:           # 서비스가 휴게와 겹침
-        return False
+    from planner.breaks import slot as break_slot
+    if int(w.get("break_minutes") or 0) > 0 and break_slot(st.busy + [(depart, end)], w) is None:
+        return False                        # 이 일을 넣으면 휴게창 안에 빈 1시간이 안 남는다
     if cap and st.work_min + leg + span > cap:
         return False
 
@@ -375,9 +372,7 @@ def _retime(worker: dict, jobs: list[dict], travel: dict, by_id: dict
         end, span = _occupancy(req, travel, t)
         leg = travel.get((st.cursor, req["home_node"]))
         leg = int(round(leg)) if leg is not None else 0
-        st.work_min += leg + span
-        st.cursor = req["home_node"]
-        st.free = int(end)
+        st.commit(req["home_node"], int(t) - leg, end, leg + span)
         kept.append({"request_id": job["request_id"], "worker_id": worker["worker_id"],
                      "arrive_min": int(t), "end_min": int(end)})
     return kept, retimed, displaced

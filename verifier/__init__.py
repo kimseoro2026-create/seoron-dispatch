@@ -10,7 +10,8 @@
   C3 필요 자격 충족
   C4 시간창·예약 도착(도착 여유 포함)
   C5 근무시간 안
-  C6 휴게 보장
+  C6 휴게 보장 — 휴게창(break_start_min ~ break_latest_min, 없으면 고정) 안에 이동·서비스가 없는 연속
+     break_minutes 분이 있어야 한다(2026-12-03부터 창 안 어디든 1번). 엔진이 고른 시각을 믿지 않고 여기서 다시 찾는다.
   C7 초과근무 기본 금지
   C8 같은 어르신의 방문 시간 겹침 없음(2026-12-02 추가). 병원동행은 픽업~귀가, 가사지원은 서비스 시간 동안
      어르신이 그 일에 묶인다. 한 사람이 같은 시간에 두 곳에 있을 수 없고, 같은 집에 두 인력이 동시에 가는 배정도
@@ -99,6 +100,7 @@ class Report:
     timelines: list[TimelineEntry] = field(default_factory=list)
     unassigned: list[str] = field(default_factory=list)
     work_minutes: dict[str, int] = field(default_factory=dict)
+    breaks: dict[str, int] = field(default_factory=dict)   # 인력별로 찾은 가장 이른 휴게 시작(분)
 
     @property
     def ok(self) -> bool:
@@ -249,8 +251,13 @@ def verify(instance: dict, assignments: Iterable[dict]) -> Report:
                 DATA_INCONSISTENT, None, wid, f"이동수단 '{mode}' 의 이동시간 표가 입력에 없음"))
             continue
         shift_start, shift_end = int(w["shift_start_min"]), int(w["shift_end_min"])
-        brk_start = int(w["break_start_min"])
-        brk_end = brk_start + int(w["break_minutes"])
+        brk_lo = int(w["break_start_min"])
+        brk_hi = int(w["break_latest_min"]) if w.get("break_latest_min") is not None else brk_lo
+        brk_len = int(w["break_minutes"])
+        if brk_hi < brk_lo:
+            rep.violations.append(Violation(
+                DATA_INCONSISTENT, None, wid, f"휴게창 역전: 가장 이른 {brk_lo} > 가장 늦은 {brk_hi}"))
+            continue
         cap = int(w.get("max_work_minutes") or 0)
 
         items.sort(key=lambda t: t[0])
@@ -319,13 +326,6 @@ def verify(instance: dict, assignments: Iterable[dict]) -> Report:
                     SHIFT_VIOLATION, rid, wid,
                     f"점유 종료 {end} 이 근무종료 {shift_end} 이후"))
 
-            # C6 휴게: 이동 구간과 점유 구간이 휴게와 겹치면 위반
-            for seg_start, seg_end, label in ((depart, arrive, "이동"), (arrive, end, "서비스")):
-                if seg_start < brk_end and brk_start < seg_end:
-                    rep.violations.append(Violation(
-                        BREAK_VIOLATION, rid, wid,
-                        f"{label} {seg_start}~{seg_end} 가 휴게 {brk_start}~{brk_end} 와 겹침"))
-
             busy.append((depart, end, rid))
             work_min += leg + span
             cursor, cursor_free = req["home_node"], end
@@ -340,6 +340,23 @@ def verify(instance: dict, assignments: Iterable[dict]) -> Report:
             if s2 < e1:
                 rep.violations.append(Violation(
                     OVERLAP, r2, wid, f"{r1} 구간 {s1}~{e1} 과 {r2} 구간 시작 {s2} 가 겹침"))
+
+        # C6 휴게: 휴게창 안에서 일(이동·서비스)이 없는 연속 brk_len 분을 찾는다. 대기는 휴게가 될 수 있다.
+        if brk_len > 0:
+            cands = [brk_lo] + [e for _, e, _ in busy if brk_lo < e <= brk_hi]
+            found = None
+            for b in sorted(set(cands)):     # 근무 밖 휴게도 일과 겹치지 않으면 지켜진 것(예전 고정 휴게와 같은 의미)
+                if all(not (s < b + brk_len and b < e) for s, e, _ in busy):
+                    found = b
+                    break
+            if found is None:
+                hit = [r for s, e, r in busy if s < brk_hi + brk_len and brk_lo < e]
+                rep.violations.append(Violation(
+                    BREAK_VIOLATION, hit[0] if hit else None, wid,
+                    f"휴게 {brk_len}분을 {brk_lo}~{brk_hi + brk_len} 안에 넣을 빈 시간이 없음"
+                    + (f" (겹치는 일: {', '.join(hit)})" if hit else "")))
+            else:
+                rep.breaks[wid] = found
 
         # C7 초과근무
         if cap and work_min > cap:

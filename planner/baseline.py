@@ -16,6 +16,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Iterable
 
+from planner.breaks import slot as break_slot, window as break_window
+
 # 미배정 사유 (PRD 6.5)
 MISSING_REQUIRED = "MISSING_REQUIRED"
 ROUTE_UNKNOWN = "ROUTE_UNKNOWN"
@@ -58,6 +60,13 @@ class _State:
     free: int
     work_min: int = 0
     legs: dict | None = None   # 인력별 이동수단 표(planner.travel_modes). None 이면 공용 표
+    busy: list = field(default_factory=list)   # 맡은 일 구간 [(출발, 점유 끝)] — 휴게창 안 빈 1시간 판단용
+
+    def commit(self, node: str, depart: int, end: int, work: int) -> None:
+        """일 하나를 일정에 올린다(위치·가용 시각·근무 누적·일 구간)."""
+        self.work_min += int(work)
+        self.cursor, self.free = node, int(end)
+        self.busy.append((int(depart), int(end)))
 
 
 def _legs(state: "_State", travel: dict):
@@ -111,8 +120,7 @@ def _try_assign(state: _State, req: dict, travel: dict) -> tuple[int | None, str
     leg = int(round(leg))
 
     shift_start, shift_end = int(w["shift_start_min"]), int(w["shift_end_min"])
-    brk_start = int(w["break_start_min"])
-    brk_end = brk_start + int(w["break_minutes"])
+    brk_lo, brk_hi, brk_len = break_window(w)
     cap = int(w.get("max_work_minutes") or 0)
     earliest = int(req["earliest_start_min"])
     latest = int(req["latest_start_min"])
@@ -120,7 +128,8 @@ def _try_assign(state: _State, req: dict, travel: dict) -> tuple[int | None, str
     # 가장 이른 도착 후보: 시간창 시작 / 근무시작+이동 / 직전 일 종료+이동 중 늦은 것
     t = max(earliest, shift_start + leg, state.free + leg)
 
-    # 휴게를 피해 뒤로 미룬다. 최대 몇 번만 돌면 수렴한다.
+    # 휴게: 이 일을 넣은 뒤에도 휴게창 안에 빈 연속 brk_len 분이 남아야 한다(앞 일 사이든 이 일 뒤든).
+    # 안 남으면 이 일 바로 앞에서 쉬고 출발하도록 뒤로 미룬다. 최대 몇 번만 돌면 수렴한다.
     for _ in range(8):
         if t > latest:
             return None, TIME_WINDOW_CONFLICT
@@ -128,11 +137,11 @@ def _try_assign(state: _State, req: dict, travel: dict) -> tuple[int | None, str
         if end is None:
             return None, ROUTE_UNKNOWN
         depart = t - leg
-        if depart < brk_end and brk_start < t:       # 이동 구간이 휴게와 겹침
-            t = brk_end + leg
-            continue
-        if t < brk_end and brk_start < end:          # 서비스 구간이 휴게와 겹침
-            t = brk_end
+        if brk_len > 0 and break_slot(state.busy + [(depart, end)], w) is None:
+            b0 = max(state.free, brk_lo, shift_start)
+            if b0 > brk_hi or b0 + brk_len + leg <= t:
+                return None, NO_CAPACITY      # 휴게창을 이미 지났거나 미뤄도 안 된다
+            t = b0 + brk_len + leg
             continue
         break
     else:
@@ -240,9 +249,7 @@ def _run(order: Iterable[dict], instance: dict, choose) -> BaselineResult:
         result.assignments.append({"request_id": req["request_id"],
                                    "worker_id": st.worker["worker_id"],
                                    "arrive_min": t})
-        st.work_min += leg + span
-        st.cursor = req["home_node"]
-        st.free = int(end)
+        st.commit(req["home_node"], t - leg, end, leg + span)
         spans.setdefault(req["beneficiary_id"], []).append((t, int(end), req["request_id"]))
 
     return result

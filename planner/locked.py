@@ -38,8 +38,8 @@ def _sequence(worker: dict, jobs: list[dict], by_id: dict, travel: dict, locked_
                     return None
         end, span = _occupancy(req, travel, t)
         leg = travel.get((st.cursor, req["home_node"]))
-        st.work_min += (int(round(leg)) if leg is not None else 0) + span
-        st.cursor, st.free = req["home_node"], int(end)
+        leg = int(round(leg)) if leg is not None else 0
+        st.commit(req["home_node"], int(t) - leg, end, leg + span)
         out.append({"request_id": j["request_id"], "worker_id": worker["worker_id"], "arrive_min": int(t)})
     return out
 
