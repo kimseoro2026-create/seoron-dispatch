@@ -33,3 +33,16 @@ def test_summary_from_files(tmp_path, monkeypatch):
     assert "| 이동 ×1.3 | 27.0 | 28.0 | 29.0 |" in text
     assert "| 10% | 신청순+취소 재배정 | 30.0 | 3.0 | 2.0 | 1.0 | 10 | 0 |" in text
     assert "하드 제약 위반 합계 **0**" in text
+
+
+def test_marks_sections_run_before_baseline_change(tmp_path, monkeypatch):
+    """2026-12-02 전 파일은 '맨 뒤에만 붙이기' 기준선이므로 그 절을 예전 기준이라고 알린다."""
+    monkeypatch.setattr(m, "EXP", tmp_path)
+    monkeypatch.setattr(m, "OUT", tmp_path / "numbers_m2.md")
+    base3 = ["request_order", "nearest", "optimize"]
+    _rows(base3).to_csv(tmp_path / "lab-m2-main_r0.9-20261114-100000.csv", index=False)
+    _rows(base3).to_csv(tmp_path / "lab-m2-real_base_r0.9-20261202-100000.csv", index=False)
+    assert m.old_baseline_sections() == ["1"]
+    monkeypatch.setattr(m, "real_conditions", lambda: [])     # 6절 표는 열이 많아 여기서는 빼고 머리 안내만 본다
+    m.main()
+    assert "1절은 2026-12-02 전에 실행한 결과" in (tmp_path / "numbers_m2.md").read_text(encoding="utf-8")

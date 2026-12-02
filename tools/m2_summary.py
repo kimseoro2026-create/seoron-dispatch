@@ -257,6 +257,26 @@ def real_conditions() -> list[str]:
     return L
 
 
+NEW_BASELINE_FROM = "20261202"     # 이 날짜부터 기준선이 빈 시간 끼워 넣기(planner.locked.insert_plan)
+
+
+def old_baseline_sections() -> list[str]:
+    """최신 결과 파일이 기준선 변경(2026-12-02) 전에 만들어진 절 번호. 파일 이름의 날짜로 판단한다."""
+    rs = ("0.6", "0.9", "1.1")
+    sections = {"1": [f"main_r{r}" for r in rs],
+                "2": ["sens_base", "sens_travel0.8", "sens_travel1.3", "sens_stay0.8", "sens_stay1.3"],
+                "3": [f"sens_cancel{c}" for c in ("0.0", "0.1", "0.2")],
+                "4": [f"{s}_r{r}" for s in ("car", "transit", "fixed") for r in rs],
+                "5": [f"wk{w}_r{r}" for w in (0, 50, 100) for r in rs],
+                "6": [f"real_{k}_r{r}" for k in REAL for r in rs]}
+    out = []
+    for sec, jobs in sections.items():
+        stamps = [p.name.split("-")[-2] for j in jobs if (p := latest(j)) is not None]
+        if stamps and min(stamps) < NEW_BASELINE_FROM:
+            out.append(sec)
+    return out
+
+
 def main() -> None:
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -266,6 +286,11 @@ def main() -> None:
          "> 가상 데이터 기반 실험 결과다. 실제 기관 효과가 아니다. `python -m tools.m2_summary` 로 다시 만든다.\n"]
     L.append("> **병원동행 이동 가정:** 1~3절은 " + escort_label(["main_r0.9", "sens_base", "sens_cancel0.1"]) +
              ". 자동차와 대중교통을 나란히 비교한 결과는 4절에 있다.\n")
+    stale = old_baseline_sections()
+    if stale:
+        L.append("> **기준선 주의:** " + "·".join(stale) + "절은 2026-12-02 전에 실행한 결과다. 그때는 기존 방식(신청순·근거리)을 "
+                 "인력 일정 '맨 뒤에만 붙이기'로 계산해, AI와의 차이가 실제보다 크게 나올 수 있다. 12-02부터 기존 방식도 "
+                 "빈 시간에 끼워 넣는다. 그 뒤 실행한 절이 지금 기준이다.\n")
 
     # ── 1. 기본 실험 ─────────────────────────────────────────────────────
     mains = {r: load(f"main_r{r}") for r in ("0.6", "0.9", "1.1")}
