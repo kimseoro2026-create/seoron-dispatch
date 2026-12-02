@@ -21,7 +21,7 @@ import yaml
 from store import Store
 from store.status import (ALL_STATUSES, STATUS_CANCELLED, STATUS_CONFIRMED, STATUS_NEEDS_REVIEW,
                           STATUS_NOT_RUN, STATUS_PROPOSED, STATUS_UNASSIGNED, day_status, filter_rows,
-                          summarize)
+                          next_day_readiness, summarize)
 
 DATA = ROOT / "data" / "processed"
 KST = ZoneInfo("Asia/Seoul")
@@ -53,8 +53,17 @@ def _hhmm(m) -> str:
 
 now = dt.datetime.now(KST)
 dates = _dates()
-today = now.date().isoformat()
+from app._today import today_str  # noqa: E402
+
+today = today_str()
 default_date = next((d for d in dates if d >= today), dates[-1])
+next_date = next((d for d in dates if d > today), None)     # '전날까지 확정' 원칙: 다음 운영일
+
+
+def _go_day(day: str) -> None:
+    """배정·승인 화면으로 가며 그 날짜를 미리 고른다."""
+    st.session_state["goto_date"] = day
+    st.switch_page("day_compare.py")
 
 with st.sidebar:
     st.header("보기 설정")
@@ -122,6 +131,29 @@ kpi_cards([
     {"tag": "고유 인원", "tone": "gray", "icon": "volunteer_activism", "value": c["planned_people"], "unit": "명",
      "label": "돌봄받을 어르신", "sub": f"제안 포함 · 확정 {c['confirmed_people']}명"},
 ])
+
+# 내일 확정 현황 — 그날 일정은 전날까지 확정한다(인력·이동 담당자가 전날 준비를 끝내도록).
+if next_date:
+    nd = next_day_readiness(store, DATA, next_date, algorithm=algorithm)
+    with st.container(border=True):
+        left, right = st.columns([4, 1], vertical_alignment="center")
+        if not nd["run"]:
+            tone, msg = "⚠️", (f"아직 배정 계산을 하지 않았습니다. 요청 {nd['total']}건"
+                              + (f"(자료 확인 필요 {nd['review']}건)" if nd["review"] else ""))
+        elif nd["proposed"] or nd["unassigned"] or nd["review"]:
+            parts = [f"확정 **{nd['confirmed']}건**", f"아직 확정 안 됨 **{nd['proposed']}건**"]
+            if nd["unassigned"]:
+                parts.append(f"못 맡은 요청 **{nd['unassigned']}건**(처리 결정 필요)")
+            if nd["review"]:
+                parts.append(f"자료 확인 필요 {nd['review']}건")
+            tone, msg = "⚠️", " · ".join(parts)
+        else:
+            tone, msg = "✅", f"모두 확정했습니다. 확정 {nd['confirmed']}건, 어르신 {nd['confirmed_people']}명"
+        left.markdown(f"{tone} **내일({next_date}) 확정 현황** — {msg}")
+        left.caption("원칙: 그날 일정은 전날까지 확정합니다. 그래야 인력과 이동 담당자가 전날 준비를 끝냅니다.")
+        if right.button("내일 배정·승인", key="go_next", width="stretch",
+                        type="primary" if tone == "⚠️" else "secondary"):
+            _go_day(next_date)
 
 with st.expander("상태별 건수 자세히"):
     cols = st.columns(3) + st.columns(3)        # 6칸 한 줄은 이름이 잘려 3칸 두 줄로
@@ -212,8 +244,16 @@ else:
         return " / ".join(bits)
     st.dataframe(pd.DataFrame([{
         "요청": r["request_id"], "대상자": r["beneficiary_id"], "서비스": SERVICE_KO[r["service_type"]],
+        "희망 시작": f"{_hhmm(r['earliest_start_min'])}~{_hhmm(r['latest_start_min'])}",
         "상태": r["status"], "왜 먼저 보나": _why(r),
+        "못 맡은 이유": r.get("detail") or REASON_KO.get(r["reason"], r["reason"] or ""),
     } for r in first]), hide_index=True, width="stretch")
+    if any(r["status"] == STATUS_UNASSIGNED for r in first):
+        st.caption("'못 맡은 이유'에 '누구도 맡을 수 없음'이 있으면 근무·휴게 규칙상 어느 인력도 할 수 없는 요청입니다. "
+                   "어르신·병원과 시간 조정, 다른 기관·가족 연계, 그날 근무 변경 중에서 정해 주세요. "
+                   "'자리가 없음'이면 다른 요청과 바꾸거나 인력을 더 넣으면 됩니다.")
+    if st.button(f"{date} 배정·승인에서 처리하기", key="go_first"):
+        _go_day(date)
 cfg = yaml.safe_load((ROOT / "config" / "region.yaml").read_text(encoding="utf-8"))
 days = (cfg.get("card_intake") or {}).get("high_priority_discharge_days")
 st.caption(f"우선순위 규칙: 실제 퇴원 {days}일 이내면 '높음'(2), 나머지는 '일반'(1). 배정 계산은 높은 우선순위를 먼저 채우도록 "
@@ -231,7 +271,8 @@ else:
         "희망 시작": f"{_hhmm(r['earliest_start_min'])}~{_hhmm(r['latest_start_min'])}",
         "예약": _hhmm(r["appointment_min"]), "상태": r["status"], "인력": r["worker_id"] or "",
         "도착": _hhmm(r["arrive_min"]),
-        "사유": REASON_KO.get(r["reason"], r["reason"] or ""), "임박": r["urgent"], "출처": r["source"],
+        "못 맡은 이유": r.get("detail") or REASON_KO.get(r["reason"], r["reason"] or ""),
+        "임박": r["urgent"], "출처": r["source"],
     } for r in sorted(rows, key=lambda r: (ALL_STATUSES.index(r["status"]), r["latest_start_min"]))]),
         hide_index=True, width="stretch")
 st.caption("'계산 전'은 요청이 바뀐 뒤 아직 다시 계산하지 않았다는 뜻입니다. 예전 계산 결과를 지금 것처럼 보여주지 않습니다. "

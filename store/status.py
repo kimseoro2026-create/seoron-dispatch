@@ -45,10 +45,12 @@ def day_status(store, data_dir: str | Path, service_date: str, *, algorithm: str
     proposed = {a["request_id"]: a for a in (run["assignments"] if run else [])}
     unassigned = {u["request_id"]: u for u in (run["unassigned"] if run else [])}
 
+    explain = _explainer(inst.as_instance())
     rows = []
     for r in inst.requests:
         rid = r["request_id"]
         worker = arrive = reason = None
+        detail = ""
         if rid in confirmed:
             status, worker, arrive = STATUS_CONFIRMED, confirmed[rid]["worker_id"], confirmed[rid]["arrive_min"]
         elif run is None:
@@ -57,8 +59,10 @@ def day_status(store, data_dir: str | Path, service_date: str, *, algorithm: str
             status, worker, arrive = STATUS_PROPOSED, proposed[rid]["worker_id"], proposed[rid]["arrive_min"]
         else:
             status = STATUS_UNASSIGNED
-            reason = (unassigned.get(rid) or {}).get("reason")
-        rows.append(_row(r, status, worker, arrive, reason))
+            u = unassigned.get(rid) or {}
+            reason = u.get("reason")
+            detail = u.get("detail") or explain(r)     # 예전 계산 기록엔 설명이 없다 → 그 자리에서 진단
+        rows.append(_row(r, status, worker, arrive, reason, detail))
 
     for q in store.requests():
         if q["service_date"] != service_date or q["status"] not in ("draft", "needs_review", "cancelled"):
@@ -78,13 +82,46 @@ def day_status(store, data_dir: str | Path, service_date: str, *, algorithm: str
     return {"rows": rows, "run": run, "n_valid": len(inst.requests)}
 
 
-def _row(r: dict, status: str, worker, arrive, reason) -> dict:
+def _explainer(instance: dict):
+    """요청 → '왜 못 맡았나' 쉬운 설명(planner.diagnose 빈 일정 시험). 진단에 실패하면 빈 문자열(지어내지 않음)."""
+    cache: dict = {}
+
+    def explain(req: dict) -> str:
+        try:
+            if not cache:
+                from planner.baseline import _travel_map
+                from planner.travel_modes import worker_travels
+                cache["t"] = _travel_map(instance["travel"])
+                cache["wt"] = worker_travels(instance, cache["t"])
+            from planner.diagnose import alone_check
+            return alone_check(req, instance["workers"], cache["t"], cache["wt"]).detail
+        except Exception:
+            return ""
+    return explain
+
+
+def next_day_readiness(store, data_dir: str | Path, service_date: str, *, algorithm: str = "AI 최적화") -> dict:
+    """'전날까지 확정' 원칙 점검용: 그날 요청이 얼마나 확정됐는지.
+
+    반환: {date, run(계산 기록 있음), total, confirmed, proposed(확정 안 된 제안), unassigned, not_run, review,
+           confirmed_people, people}
+    """
+    st = day_status(store, data_dir, service_date, algorithm=algorithm)
+    c = summarize(st["rows"])
+    return {"date": service_date, "run": st["run"] is not None, "total": c["total"],
+            "confirmed": c[STATUS_CONFIRMED], "proposed": c[STATUS_PROPOSED], "unassigned": c[STATUS_UNASSIGNED],
+            "not_run": c[STATUS_NOT_RUN], "review": c[STATUS_NEEDS_REVIEW],
+            "confirmed_people": c["confirmed_people"],
+            "people": len({r["beneficiary_id"] for r in st["rows"] if r["status"] != STATUS_CANCELLED})}
+
+
+def _row(r: dict, status: str, worker, arrive, reason, detail: str = "") -> dict:
     return {"request_id": r["request_id"], "beneficiary_id": r["beneficiary_id"],
             "service_type": r["service_type"], "priority": int(r.get("priority") or 1),
             "priority_reason": r.get("priority_reason") or "", "earliest_start_min": r["earliest_start_min"],
             "latest_start_min": r["latest_start_min"], "appointment_min": r.get("appointment_min"),
             "status": status, "worker_id": worker, "arrive_min": arrive, "reason": reason,
-            "source": _source(r["request_id"])}
+            "detail": detail or "", "source": _source(r["request_id"])}
 
 
 def _last_reason(store, request_id: str) -> str | None:

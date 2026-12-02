@@ -111,3 +111,39 @@ def test_urgent_flags_use_reference_time_not_future_cancellations(store):
             assert r["latest_start_min"] < 600
     # 당일 취소 표시는 미래 정보라 현황에 쓰지 않는다
     assert not any(r["status"] == STATUS_CANCELLED for r in st["rows"])
+
+
+def test_unassigned_rows_carry_plain_reason(store):
+    """못 맡은 요청 행에 '왜 못 맡았나' 설명이 있다(2026-12-03). 설명 없이 저장된 예전 계산도 그 자리에서 진단한다."""
+    _inst, r = _run_and_record(store)
+    if not r.unassigned:
+        pytest.skip("이 날짜는 못 맡은 요청이 없음")
+    rows = [x for x in day_status(store, DATA, DATE, algorithm="신청순")["rows"] if x["status"] == STATUS_UNASSIGNED]
+    assert rows and all(x["detail"] for x in rows)
+
+    old = Store(store.path.parent / "old.db")
+    from planner.baseline import request_order
+    from planner.data import load_day
+    inst = load_day(DATA, DATE)
+    res = request_order(inst.as_instance())
+    bare = [{"request_id": u.request_id, "reason": u.reason, "certainty": u.certainty} for u in res.unassigned]
+    old.record_run(DATE, "신청순", inst.as_instance(), config={}, status="feasible", solve_seconds=None,
+                   metrics={}, assignments=res.assignments, unassigned=bare)
+    rows = [x for x in day_status(old, DATA, DATE, algorithm="신청순")["rows"] if x["status"] == STATUS_UNASSIGNED]
+    assert rows and all(x["detail"] for x in rows)
+
+
+def test_next_day_readiness_counts(store):
+    """'내일 확정 현황': 계산 전이면 그렇다고, 계산했으면 확정·미확정·못 맡음을 센다."""
+    from store.status import next_day_readiness
+    nd = next_day_readiness(store, DATA, DATE, algorithm="신청순")
+    assert nd["date"] == DATE and nd["run"] is False and nd["not_run"] > 0
+
+    inst, r = _run_and_record(store)
+    nd = next_day_readiness(store, DATA, DATE, algorithm="신청순")
+    assert nd["run"] is True and nd["proposed"] == len(r.assignments) and nd["confirmed"] == 0
+    assert nd["unassigned"] == len(r.unassigned)
+    first = r.assignments[0]
+    store.approve(DATE, inst.as_instance(), r.assignments, [Decision(first["request_id"], ACCEPT)], expected_version=0)
+    nd = next_day_readiness(store, DATA, DATE, algorithm="신청순")
+    assert nd["confirmed"] == 1 and nd["proposed"] == len(r.assignments) - 1
