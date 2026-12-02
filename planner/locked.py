@@ -140,4 +140,5 @@ def insert_plan(instance: dict, locked: list[dict], strategy: str) -> BaselineRe
         _, wid, seq, _arrive = best
         sched[wid] = seq
     result.assignments = sorted((a for jobs in sched.values() for a in jobs), key=lambda a: a["request_id"])
-    return result
+    from planner.baseline import explain
+    return explain(result, instance, travel)

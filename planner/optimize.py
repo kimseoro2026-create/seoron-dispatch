@@ -508,7 +508,48 @@ def optimize(instance: dict, time_limit_sec: int = TIME_LIMIT_SEC,
             and r["request_id"] not in {u["request_id"] for u in result.unassigned}]
         result.kept_start = True
 
+    # ── 못 맡은 이유를 담당자가 알아볼 수 있게 (2026-12-03) ─────────────────
+    # 솔버는 왜 버렸는지 말하지 못한다. 빈 일정의 자격 인력 혼자로도 안 되면 규칙상 처음부터 불가능(확인됨)이고,
+    # 혼자라면 되면 다른 일정과 겹쳐 자리가 없었던 것(추정)이다. planner.diagnose 참고.
+    explain_unassigned(instance, result.unassigned, tmap, wtv, result.assignments)
     return result
+
+
+def explain_unassigned(instance: dict, unassigned: list[dict], tmap: dict, wtv: dict | None,
+                       assignments: list[dict] | None = None) -> None:
+    """미배정 목록(dict)에 reason·certainty·cause·detail 을 채운다. 사유를 이미 아는 것은 설명만 붙인다."""
+    from planner.baseline import BENEFICIARY_BUSY, person_spans
+    from planner.diagnose import alone_check
+    by_id = {r["request_id"]: r for r in instance["requests"]}
+    spans = person_spans(assignments or [], by_id, tmap)
+    for u in unassigned:
+        if u.get("detail"):
+            continue
+        req = by_id.get(u["request_id"])
+        if u.get("reason") == "BENEFICIARY_BUSY":
+            u["cause"], u["detail"] = "PERSON_BUSY", "같은 어르신의 다른 일정과 시간이 겹침"
+            continue
+        if req is None or u.get("reason") not in (SOLVER_UNRESOLVED, "TIME_WINDOW_CONFLICT"):
+            continue
+        try:
+            d = alone_check(req, instance["workers"], tmap, wtv)
+        except Exception:      # 진단은 보조 정보다. 실패하면 원래 사유(미상)를 그대로 둔다.
+            continue
+        if d.cause == "CAPACITY" and _blocked_by_person(req, tmap, spans):
+            u.update(reason=BENEFICIARY_BUSY, certainty="diagnostic", cause="PERSON_BUSY",
+                     detail="같은 어르신의 다른 일정과 시간이 겹침")
+            continue
+        u.update(reason=d.reason, certainty=d.certainty, cause=d.cause, detail=d.detail)
+
+
+def _blocked_by_person(req: dict, tmap: dict, spans: dict) -> bool:
+    """희망 시간창 어느 시각에 시작해도 같은 어르신의 이미 배정된 일정과 겹치는가."""
+    from planner.baseline import _occupancy
+    lo, hi = int(req["earliest_start_min"]), int(req["latest_start_min"])
+    end_lo, span = _occupancy(req, tmap, lo)
+    if end_lo is None:
+        return False
+    return any(s < lo + span and hi < e for s, e, _ in spans.get(req["beneficiary_id"], ()))
 
 
 def _score(instance: dict, assignments: list[dict]) -> tuple[int, int]:

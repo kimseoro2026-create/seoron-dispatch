@@ -94,9 +94,8 @@ def test_engine_does_not_double_book_same_person(name):
     res = ENGINES[name](inst)
     assert verify(inst, res.assignments).ok
     assert len(res.assignments) == 1
-    if name != "optimize":
-        missed = ({"R1", "R2"} - {a["request_id"] for a in res.assignments}).pop()
-        assert _reason_of(res, missed) == BENEFICIARY_BUSY
+    missed = ({"R1", "R2"} - {a["request_id"] for a in res.assignments}).pop()
+    assert _reason_of(res, missed) == BENEFICIARY_BUSY
 
 
 @pytest.mark.parametrize("name", list(ENGINES))

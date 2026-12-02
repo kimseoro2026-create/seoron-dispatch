@@ -601,9 +601,10 @@ def _unassigned_rows(d: dict) -> list[dict]:
             "서비스": SERVICE_KO.get(r_["service_type"], "") if r_ else "",
             "희망 시작": f"{_hhmm(r_['earliest_start_min'])}~{_hhmm(r_['latest_start_min'])}" if r_ else "",
             "우선순위": ("높음" if int(r_.get("priority", 1)) >= 2 else "보통") if r_ else "",
-            "왜 못 맡았나 (쉬운 설명)": explain(r_) if tmap is not None else "진단 불가",
-            "엔진 사유": REASON_KO.get(u.get("reason"), u.get("reason", "")),
-            "확실성": CERT_KO.get(u.get("certainty"), u.get("certainty", "")),
+            # 엔진이 빈 일정 시험(planner.diagnose)으로 붙인 설명을 먼저 쓴다. 없으면(예전 결과) 화면에서 다시 시험한다.
+            "왜 못 맡았나": u.get("detail") or (explain(r_) if tmap is not None else "진단 불가"),
+            "확실성": {"verified": "확인됨 (누가 맡아도 불가능)", "diagnostic": "추정",
+                       "unknown": "미상"}.get(u.get("certainty"), u.get("certainty", "")),
         })
     return rows
 
@@ -641,10 +642,18 @@ def _render_day(a: str) -> None:
 
     if d["unassigned"]:
         urows = _unassigned_rows(d)
-        st.markdown(f"**못 맡은 요청 {len(urows)}건**")
+        n_rule = sum(1 for u in d["unassigned"] if u.get("certainty") == "verified")
+        n_room = sum(1 for u in d["unassigned"] if u.get("cause") == "CAPACITY")
+        n_person = sum(1 for u in d["unassigned"] if u.get("cause") == "PERSON_BUSY")
+        parts = [f"근무·휴게·자격 규칙 때문에 **누가 맡아도 불가능** {n_rule}건"]
+        if n_room:
+            parts.append(f"다른 일정과 겹쳐 **자리가 없음** {n_room}건(인력이 더 있으면 가능)")
+        if n_person:
+            parts.append(f"같은 어르신의 다른 일정과 겹침 {n_person}건")
+        st.markdown(f"**못 맡은 요청 {len(urows)}건** — " + ", ".join(parts))
         st.dataframe(pd.DataFrame(urows), width="stretch", hide_index=True)
-        st.caption("'쉬운 설명'은 빈 일정의 자격 인력에게 다시 넣어 본 진단입니다. "
-                   "'엔진 사유'는 배정 엔진이 남긴 기록입니다.")
+        st.caption("'왜 못 맡았나'는 하루 일정이 빈 자격 인력에게 이 요청 하나만 넣어 본 결과입니다. "
+                   "그래도 안 되면 '확인됨', 혼자라면 되는데 다른 일정 때문에 못 넣었으면 '추정'입니다.")
     else:
         st.success("못 맡은 요청이 없습니다.")
 

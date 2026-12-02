@@ -33,10 +33,30 @@ class Unassigned:
     reason: str
     certainty: str          # PRD 6.5: verified / diagnostic / unknown
     detail: str
+    cause: str = ""         # 세부 원인(planner.diagnose CAUSE_*), 화면 설명용
 
     def as_dict(self) -> dict:
         return {"request_id": self.request_id, "reason": self.reason,
-                "certainty": self.certainty, "detail": self.detail}
+                "certainty": self.certainty, "detail": self.detail, "cause": self.cause}
+
+
+def explain(result: "BaselineResult", instance: dict, travel: dict) -> "BaselineResult":
+    """시간·자리 때문에 못 맡은 요청에 빈 일정 시험 결과(planner.diagnose)로 사유·설명을 다시 붙인다."""
+    from planner.diagnose import alone_check
+    from planner.travel_modes import worker_travels
+    by_id = {r["request_id"]: r for r in instance["requests"]}
+    wt = None
+    for u in result.unassigned:
+        if u.reason == BENEFICIARY_BUSY:
+            u.cause = "PERSON_BUSY"
+            continue
+        if u.reason not in (TIME_WINDOW_CONFLICT, NO_CAPACITY) or u.request_id not in by_id:
+            continue
+        if wt is None:
+            wt = worker_travels(instance, travel)
+        d = alone_check(by_id[u.request_id], instance["workers"], travel, wt)
+        u.reason, u.certainty, u.cause, u.detail = d.reason, d.certainty, d.cause, d.detail
+    return result
 
 
 @dataclass
@@ -278,7 +298,7 @@ def request_order(instance: dict, insert: bool = True) -> BaselineResult:
 
     res = _run(order, instance, choose)
     res.algorithm = "request_order"
-    return res
+    return explain(res, instance, _travel_map(instance["travel"]))
 
 
 def nearest(instance: dict, insert: bool = True) -> BaselineResult:
@@ -300,7 +320,7 @@ def nearest(instance: dict, insert: bool = True) -> BaselineResult:
 
     res = _run(order, instance, choose)
     res.algorithm = "nearest"
-    return res
+    return explain(res, instance, _travel_map(instance["travel"]))
 
 
 BASELINES = {"request_order": request_order, "nearest": nearest}
