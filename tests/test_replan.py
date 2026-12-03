@@ -177,3 +177,16 @@ def test_minutes_must_be_positive(kind):
     p = plan_event(_inst(), BASE, _ev(kind, "R2" if kind == KIND_DELAY else "R1", 650 if kind == KIND_DELAY else 640,
                                       minutes=0))
     assert not p.ok
+
+
+def test_refill_skips_candidate_overlapping_same_beneficiary():
+    """빈자리 후보가 같은 어르신의 다른 일정(다른 인력)과 겹치면 넣지 않고 다음 후보를 찾는다.
+    (배포 앱 점검 12/3: 후보 하나 때문에 취소 자체도 적용할 수 없게 되던 문제)"""
+    extra, sched = _busy_w02()
+    clash = {**_r("R6", "H3", 700, 720, 30), "beneficiary_id": "BR4"}    # R4(W02 09:20~12:50)와 같은 어르신
+    inst = _inst(extra=extra + [clash])
+    p = plan_event(inst, BASE + sched, _ev(KIND_CANCEL, "R2", 650))
+    assert p.ok, (p.message, p.violations)
+    after = {a["request_id"] for a in p.after}
+    assert "R6" not in after and "R3" in after
+    assert not verify(p.instance_after, p.after).violations

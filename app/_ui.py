@@ -118,3 +118,20 @@ def alert_card(key: str, tone: str, eyebrow: str, title: str, desc: str, button:
         if button:
             right.button(button, key=f"btn_{key}", on_click=on_click, args=args, width="stretch",
                          type="primary" if primary else "secondary")
+
+
+# 규칙 위반 표 — 검증기 코드를 담당자가 읽을 수 있는 말로 바꿔 보여준다(코드는 맨 끝 칸에 남긴다).
+VIOLATION_KO = {
+    "ONE_WORKER_PER_REQUEST": "한 요청에 인력 여러 명", "UNKNOWN_REQUEST": "없는 요청", "UNKNOWN_WORKER": "없는 인력",
+    "NO_SKILL_MATCH": "자격 안 맞음", "TIME_WINDOW_CONFLICT": "희망 시간 밖", "APPOINTMENT_ARRIVAL": "병원 예약에 늦음",
+    "ROUTE_UNKNOWN": "이동 경로 모름", "SHIFT_VIOLATION": "근무시간 밖", "BREAK_VIOLATION": "휴게 못 지킴",
+    "OVERLAP": "인력 일정 겹침", "OVERTIME": "초과근무", "MISSING_REQUIRED": "필수 정보 빠짐",
+    "DATA_INCONSISTENT": "자료 서로 안 맞음", "BENEFICIARY_OVERLAP": "같은 어르신 일정 겹침",
+}
+
+
+def violation_frame(rows: list[dict]):
+    import pandas as pd
+    return pd.DataFrame([{"무엇이 문제인가": VIOLATION_KO.get(v["code"], v["code"]), "요청": v.get("request_id") or "—",
+                          "인력": v.get("worker_id") or "—", "자세히": v.get("detail") or "", "검사 코드": v["code"]}
+                         for v in rows])

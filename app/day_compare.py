@@ -25,6 +25,7 @@ import pandas as pd
 import streamlit as st
 
 from app._auth import field_mode
+from app._ui import violation_frame  # noqa: E402
 from store import Store
 
 # 운영 데이터 저장소: 확인된 요청 카드, 계산 실행 기록, 승인. 새로고침·다른 화면에서도 같은 값을 본다.
@@ -707,7 +708,7 @@ def _render_day(a: str) -> None:
 
     if d["rep"].violations:
         st.error("**규칙 위반 — 이 배정안은 사용할 수 없습니다.**")
-        vdf = pd.DataFrame([v.as_dict() for v in d["rep"].violations])
+        vdf = violation_frame([v.as_dict() for v in d["rep"].violations])
         st.dataframe(vdf, width="stretch", hide_index=True)
 
 

@@ -20,6 +20,7 @@ import streamlit as st
 from planner.replan import (KIND_CANCEL, KIND_DELAY, KIND_EXTEND, KIND_KO, REFILL_REASON_KO, event_id,
                             plan_event)
 from store import Store
+from app._ui import violation_frame  # noqa: E402
 
 DATA = ROOT / "data" / "processed"
 KST = ZoneInfo("Asia/Seoul")
@@ -137,7 +138,7 @@ if saved:
             msg += f" 자료 확인 전인 요청이 {len(drafts)}건 있습니다(자료 부족 — '자료 불러오기'·'요청 카드 검토'에서 확인하면 후보가 됩니다)."
         st.info(msg)
     if p.violations:
-        st.dataframe(pd.DataFrame(p.violations), hide_index=True, width="stretch")
+        st.dataframe(violation_frame(p.violations), hide_index=True, width="stretch")
     if p.ok:
         a1, a2, a3 = st.columns([1, 1, 2])
         actor = a3.text_input("처리자", key="event_actor", placeholder="담당자 이름")

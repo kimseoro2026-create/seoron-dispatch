@@ -257,12 +257,19 @@ def plan_event(instance: dict, confirmed: list[dict], ev: dict, *, refill: bool 
                  and r["request_id"] not in lost and r["request_id"] != rid]
         cands.sort(key=lambda r: (-int(r.get("priority") or 1), int(r["latest_start_min"]), r["request_id"]))
         order = ([wid] if wid else []) + sorted(w for w in workers if w != wid)
+        # 후보를 끼운 일정은 검증기로 다시 본다. 인력 한 명의 시간만 보면 같은 어르신이 다른 인력과 잡힌
+        # 일정과의 겹침을 놓치고, 그 후보 하나 때문에 이벤트 전체를 적용할 수 없게 된다.
+        inst_chk = {**instance, "requests": [r for r in by_id.values() if r["request_id"] not in cancelled]}
+        base_n = len(verify(inst_chk, [_strip(a) for a in sched]).violations) if sched else 0
         done = False
         for c in cands:
             for w_id in order:
                 kept = _insert(workers[w_id], [a for a in sched if a["worker_id"] == w_id], c, by_id, wt[w_id], t0)
                 if kept is not None:
-                    sched = [a for a in sched if a["worker_id"] != w_id] + kept
+                    trial = [a for a in sched if a["worker_id"] != w_id] + kept
+                    if len(verify(inst_chk, [_strip(a) for a in trial]).violations) > base_n:
+                        continue
+                    sched = trial
                     done = True
                     break
             if done:
