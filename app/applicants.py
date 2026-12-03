@@ -99,7 +99,7 @@ def sync_sheet(force: bool = False) -> dict | None:
         raise SheetError(parsed_.error)
     ok_ = [r.data for r in parsed_.rows if r.data]
     res = (store.import_applicants(ok_, actor=AUTO_ACTOR, source=f"구글 시트 '{tab}'") if ok_
-           else {"new": 0, "updated": 0, "unchanged": 0, "decided": 0, "new_ids": []})
+           else {"new": 0, "updated": 0, "unchanged": 0, "decided": 0, "duplicates": 0, "new_ids": []})
     return {"result": res, "rows": len(parsed_.rows), "bad": [r for r in parsed_.rows if r.errors], "tab": tab,
             "at": time.strftime("%H:%M:%S", time.localtime())}
 
@@ -120,7 +120,12 @@ def _sheet_panel() -> None:
                    "시트에서 내용을 확인해 주세요.")
         st.dataframe(pd.DataFrame([{"시트 줄": b.line, "내용": " / ".join(b.errors)} for b in out["bad"]]),
                      hide_index=True, width="stretch")
-    if res["new"] or res["updated"]:
+    if res.get("duplicates"):
+        st.caption(f"같은 연락처로 여러 번 낸 응답 {res['duplicates']}줄은 건너뛰고, 마지막에 낸 응답만 썼습니다.")
+    # 바뀐 것이 있을 때만, 그리고 같은 결과로는 한 번만 화면 전체를 다시 그린다(다시 그리기가 되풀이되지 않게).
+    sig = (out["tab"], out["rows"], tuple(res["new_ids"]), res["new"], res["updated"])
+    if (res["new"] or res["updated"]) and st.session_state.get("ap_sync_sig") != sig:
+        st.session_state["ap_sync_sig"] = sig
         st.session_state["ap_flash"] = (f"구글 시트에서 새 지원자 {res['new']}명을 '대기'로 넣었습니다"
                                         + (f"(내용이 바뀐 대기 지원자 {res['updated']}명 갱신)" if res["updated"] else "")
                                         + ". 자격을 확인한 뒤 승인해 주세요.")
@@ -155,14 +160,16 @@ if parsed is not None:
             "성함": r.data["name"] if r.data else "", "연락처": mask_phone(r.data["phone"]) if r.data else "",
             "제출": r.data["submitted_at"] if r.data else "", "내용": " / ".join(r.errors),
         } for r in parsed.rows]), hide_index=True, width="stretch")
-        n_new = sum(1 for d in ok if d["phone"] not in have)
+        n_new = len({d["phone"] for d in ok if d["phone"] not in have})   # 같은 연락처 여러 줄은 한 명
         key = f"ap_import_{file_hash(repr(ok).encode('utf-8'))[:8]}"
         if st.button(f"목록에 넣기 (새 지원자 {n_new}명)", disabled=not ok or not who.strip(), key=key,
                      type="primary" if n_new else "secondary"):
             res = store.import_applicants(ok, actor=who.strip(), source=src_name)
             st.session_state["ap_flash"] = (f"새 지원자 {res['new']}명을 '대기'로 넣었습니다. 내용이 바뀐 대기 지원자 "
                                             f"{res['updated']}명, 같은 내용 {res['unchanged']}명, 이미 처리한 지원자 "
-                                            f"{res['decided']}명은 그대로 두었습니다.")
+                                            f"{res['decided']}명은 그대로 두었습니다."
+                                            + (f" 같은 연락처로 여러 번 낸 응답 {res['duplicates']}줄은 마지막 것만 썼습니다."
+                                               if res["duplicates"] else ""))
             st.rerun()
         if not who.strip():
             st.caption("처리자 이름을 적으면 넣을 수 있습니다.")

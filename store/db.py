@@ -602,10 +602,17 @@ class Store:
     APPLICANT_STATUSES = ("대기", "승인", "보류", "반려")
 
     def import_applicants(self, rows: list[dict], *, actor: str, source: str) -> dict:
-        """지원자 행(intake.applicants 의 data)을 넣는다 → {new, updated, unchanged, decided, new_ids}."""
+        """지원자 행(intake.applicants 의 data)을 넣는다 → {new, updated, unchanged, decided, duplicates, new_ids}.
+
+        같은 연락처로 여러 번 낸 응답은 마지막 줄(가장 늦게 낸 응답)만 쓴다(duplicates = 건너뛴 줄 수).
+        그러지 않으면 두 응답이 번갈아 '내용 바뀜'이 되어 불러올 때마다 고친 것으로 잡힌다.
+        """
         if not actor.strip():
             raise ValueError("처리자가 필요합니다")
-        out = {"new": 0, "updated": 0, "unchanged": 0, "decided": 0, "new_ids": []}
+        latest = {r["phone"]: r for r in rows}           # 뒤의 줄이 앞의 줄을 덮는다(순서는 처음 나온 자리)
+        out = {"new": 0, "updated": 0, "unchanged": 0, "decided": 0, "duplicates": len(rows) - len(latest),
+               "new_ids": []}
+        rows = list(latest.values())
         now = _now()
         with self._tx(immediate=True) as con:
             n = con.execute("SELECT COUNT(*) FROM applicants").fetchone()[0]

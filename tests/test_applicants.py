@@ -179,7 +179,8 @@ def test_page_auto_imports_sheet_responses(_temp_store, monkeypatch):
     import adapters.google_sheet as gs
     from streamlit.testing.v1 import AppTest
     table = list(csv.reader(io.StringIO(SAMPLE.read_text(encoding="utf-8-sig"))))
-    header, rows = table[0], table[1:3] + [table[3][:-1] + [""]]        # 셋째 응답은 동의 없음
+    again = list(table[1]); again[7] = "09:00~13:00"                     # 가상지원1이 시간을 바꿔 다시 제출
+    header, rows = table[0], table[1:3] + [table[3][:-1] + [""], again]  # 셋째 응답은 동의 없음
     sheet = {"rows": rows, "fail": False}
 
     def fake_read(cfg, session=None):
@@ -199,8 +200,11 @@ def test_page_auto_imports_sheet_responses(_temp_store, monkeypatch):
     assert any("새 지원자 2명" in s.value for s in at.success), [s.value for s in at.success]
     assert any("확인이 필요한 응답 1줄" in w.value for w in at.warning)
     assert not st_.applicants("승인")                                     # 승인은 자동으로 하지 않는다
+    assert got[0]["time_slot"] == "오전"                                 # 같은 연락처는 마지막 응답만
+    at.run()                                                             # 다시 읽어도 바뀐 것으로 잡지 않는다
+    assert not at.exception and not at.success and len(at.dataframe) >= 2
 
-    sheet["rows"] = rows[:2] + [table[3]]                                # 동의를 채워 다시 제출
+    sheet["rows"] = rows[:2] + [table[3], again]                         # 동의를 채워 다시 제출
     at.button(key="ap_sheet_now").click().run()
     assert not at.exception, [e.message for e in at.exception]
     assert len(st_.applicants()) == 3 and any("새 지원자 1명" in s.value for s in at.success)
@@ -208,3 +212,15 @@ def test_page_auto_imports_sheet_responses(_temp_store, monkeypatch):
     sheet["fail"] = True
     at.button(key="ap_sheet_now").click().run()
     assert any("읽지 못했습니다" in e.value for e in at.error) and len(st_.applicants()) == 3
+
+
+def test_import_same_phone_twice_keeps_last_and_is_stable(_temp_store):
+    """시트에 같은 연락처가 두 줄이면 마지막 응답만 쓰고, 다시 불러와도 '바뀜'으로 잡지 않는다(되풀이 방지)."""
+    rows = [r.data for r in parse_csv(SAMPLE.read_bytes(), DONGS).rows]
+    again = dict(rows[0], time_slot="오전")
+    s = Store(_temp_store)
+    first = s.import_applicants([rows[0], again], actor="t", source="x")
+    assert first["new"] == 1 and first["updated"] == 0 and first["duplicates"] == 1
+    assert s.applicants()[0]["time_slot"] == "오전"
+    second = s.import_applicants([rows[0], again], actor="t", source="x")
+    assert second["updated"] == 0 and second["unchanged"] == 1
