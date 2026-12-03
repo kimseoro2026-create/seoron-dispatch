@@ -1,11 +1,10 @@
-# 화면 테마: 밝은 회색 바탕 + 흰 카드 + 어두운 남색 왼쪽 메뉴. 밝은·어두운 모드를 따로 정한다.
+# 화면 테마: 밝은 회색 바탕 + 흰 카드 + 어두운 남색 왼쪽 메뉴. 2026-12-03부터 밝은 화면으로 고정(가독성).
 [theme]
+base = "light"
 baseRadius = "0.6rem"
 showWidgetBorder = true
 showSidebarBorder = false
 metricValueFontWeight = 600
-
-[theme.light]
 primaryColor = "#2a78d6"
 backgroundColor = "#f3f5f9"
 secondaryBackgroundColor = "#e9edf3"
@@ -13,23 +12,9 @@ textColor = "#1f2937"
 borderColor = "#dde2ea"
 dataframeHeaderBackgroundColor = "#eef1f6"
 
-[theme.light.sidebar]
+[theme.sidebar]
 backgroundColor = "#1f2a44"
 secondaryBackgroundColor = "#2b3a5c"
 textColor = "#dfe5f0"
 primaryColor = "#6aaef5"
 borderColor = "#34446a"
-
-[theme.dark]
-primaryColor = "#4f9cf0"
-backgroundColor = "#11151c"
-secondaryBackgroundColor = "#1e2530"
-textColor = "#e6e9ef"
-borderColor = "#2c3441"
-
-[theme.dark.sidebar]
-backgroundColor = "#172036"
-secondaryBackgroundColor = "#24304d"
-textColor = "#dfe5f0"
-primaryColor = "#6aaef5"
-borderColor = "#2c3a5a"

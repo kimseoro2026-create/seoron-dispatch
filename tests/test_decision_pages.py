@@ -30,7 +30,9 @@ def test_save_decision_on_day_page_then_status_board(_temp_store, monkeypatch):
     board.run()
     assert not board.exception, [e.message for e in board.exception]
     board.sidebar.selectbox(key="status_date").set_value(DAY).run()
-    first = next((d.value for d in board.dataframe if "왜 먼저 보나" in d.value.columns), None)
-    assert first is None or rid not in set(first["요청"])
-    table = next(d.value for d in board.dataframe if "출처" in d.value.columns)
-    assert table.loc[table["요청"] == rid, "처리 결정"].iloc[0].startswith("다른 기관·가족 연계")
+    table = next(d.value for d in board.dataframe if "비고" in d.value.columns)   # 전체 목록
+    assert table.loc[table["요청"] == rid, "비고"].iloc[0].startswith("다른 기관·가족 연계")
+    board.session_state["status_filter"] = "확인 필요"
+    board.run()
+    need = next((d.value for d in board.dataframe if "비고" in d.value.columns), None)
+    assert need is None or rid not in set(need["요청"])          # 처리 결정한 요청은 '확인 필요'에서 빠진다

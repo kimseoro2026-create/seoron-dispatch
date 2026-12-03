@@ -12,6 +12,10 @@ def _metric(at, label):
     return next(m.value for m in at.metric if m.label == label)
 
 
+def _table(at):
+    return next(d.value for d in at.dataframe if "비고" in d.value.columns)
+
+
 def test_status_flow(_temp_store):
     from streamlit.testing.v1 import AppTest
 
@@ -20,8 +24,8 @@ def test_status_flow(_temp_store):
     assert not st_page.exception, [e.message for e in st_page.exception]
     date = "2026-11-02"
     st_page.sidebar.selectbox[0].set_value(date).run()
-    assert _metric(st_page, "제안") == "0건" and _metric(st_page, "계산 전") != "0건"
-    assert any("계산을 한 기록이 없습니다" in m.value for m in st_page.info)
+    assert _metric(st_page, "확정 대기") == "0건" and _metric(st_page, "계산 전") != "0건"
+    assert any("아직 계산하지 않았습니다" in m.value for m in st_page.markdown)
 
     # 하루 배정 비교에서 같은 날짜 계산 + 모두 수락 → 승인
     day = AppTest.from_file(str(ROOT / "app" / "day_compare.py"), default_timeout=180)
@@ -35,14 +39,13 @@ def test_status_flow(_temp_store):
     assert not st_page.exception, [e.message for e in st_page.exception]
     assert _metric(st_page, "계산 전") == "0건"
     confirmed = int(_metric(st_page, "확정").rstrip("건"))
-    assert confirmed > 0 and _metric(st_page, "제안") == "0건"     # AI 최적화안을 모두 확정했으므로
-    assert int(_metric(st_page, "미배정").rstrip("건")) > 0
-    total = int(_metric(st_page, "보이는 요청").rstrip("건"))
-    table = st_page.dataframe[-1].value
-    assert len(table) == total
+    assert confirmed > 0 and _metric(st_page, "확정 대기") == "0건"     # AI 최적화안을 모두 확정했으므로
+    assert int(_metric(st_page, "배정 못 함").rstrip("건")) > 0
+    total = sum(int(m.value.rstrip("건")) for m in st_page.metric)     # 상태별 건수 합 = 목록 행 수
+    assert len(_table(st_page)) == total
 
     # 서비스 필터를 바꿔도 숫자와 표가 같다
     st_page.sidebar.selectbox[2].set_value("병원동행").run()
-    total = int(_metric(st_page, "보이는 요청").rstrip("건"))
-    table = st_page.dataframe[-1].value
-    assert len(table) == total and set(table["서비스"]) == {"병원동행"}
+    total = sum(int(m.value.rstrip("건")) for m in st_page.metric)
+    table = _table(st_page)
+    assert len(table) == total and all(v.startswith("병원동행") for v in table["서비스"])

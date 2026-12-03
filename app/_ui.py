@@ -58,3 +58,63 @@ def kpi_cards(cards: list[dict]) -> None:
             f"<div><div class='so-val' style='color:{num}'>{html.escape(str(c['value']))}<small>{html.escape(c.get('unit', ''))}</small></div>"
             f"<div class='so-lb'>{html.escape(c['label'])}</div>{sub}</div></div>")
     st.markdown(f"<div class='so-kpis'>{''.join(parts)}</div>", unsafe_allow_html=True)
+
+
+# ── 왼쪽 색 띠 카드(오늘의 현황) ─────────────────────────────────────────────
+BAR = {"blue": "#2a78d6", "green": "#1d9e75", "amber": "#d98a1c", "red": "#d64545", "gray": "#8a93a3"}
+
+
+def page_css() -> None:
+    """색 띠 숫자 카드·알림 카드·기준 정보 줄·상태 배지 모양."""
+    st.markdown("""<style>
+.so-eyebrow {font-size:0.78rem;font-weight:600;color:#2a78d6;letter-spacing:0.02em;margin-bottom:-6px;}
+.so-strip {display:flex;flex-wrap:wrap;gap:0;background:#fff;border:1px solid #dde2ea;border-radius:10px;
+  padding:12px 6px;margin:6px 0 14px;}
+.so-strip > div {padding:0 14px;border-right:1px solid #e6e9ef;}
+.so-strip > div:last-child {border-right:none;}
+.so-strip .k {font-size:0.72rem;color:#6b7383;}
+.so-strip .v {font-size:0.92rem;font-weight:600;color:#1f2937;}
+.so-stats {display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:0 0 14px;}
+.so-stat {background:#fff;border:1px solid #dde2ea;border-left-width:4px;border-radius:10px;padding:14px 18px;}
+.so-stat .k {font-size:0.8rem;color:#5b6475;}
+.so-stat .v {font-size:2.1rem;font-weight:700;line-height:1.2;color:#1f2937;}
+.so-stat .v small {font-size:0.95rem;font-weight:500;margin-left:3px;color:#5b6475;}
+.so-stat .s {font-size:0.78rem;color:#6b7383;}
+.so-al-eb {font-size:0.75rem;font-weight:700;}
+.so-al-t {font-size:1.02rem;font-weight:700;color:#1f2937;margin:2px 0;}
+.so-al-d {font-size:0.82rem;color:#6b7383;}
+</style>""", unsafe_allow_html=True)
+    rules = "".join(f"[class*='st-key-alert_{t}_'] {{border-left:4px solid {c} !important;background:#fff;}}\n"
+                    f"[class*='st-key-alert_{t}_'] .so-al-eb {{color:{c};}}\n" for t, c in BAR.items())
+    st.markdown(f"<style>{rules}</style>", unsafe_allow_html=True)
+
+
+def info_strip(items: list[tuple[str, str]]) -> None:
+    """[(이름, 값)] → 한 줄 기준 정보."""
+    cells = "".join(f"<div><div class='k'>{html.escape(k)}</div><div class='v'>{html.escape(v)}</div></div>"
+                    for k, v in items)
+    st.markdown(f"<div class='so-strip'>{cells}</div>", unsafe_allow_html=True)
+
+
+def stat_cards(cards: list[dict]) -> None:
+    """cards: {label, value, unit, sub, tone(BAR 키)} — 숫자는 부르는 쪽이 계산해 넘긴다."""
+    parts = []
+    for c in cards:
+        sub = f"<div class='s'>{html.escape(c['sub'])}</div>" if c.get("sub") else ""
+        parts.append(f"<div class='so-stat' style='border-left-color:{BAR[c.get('tone', 'gray')]}'>"
+                     f"<div class='k'>{html.escape(c['label'])}</div>"
+                     f"<div class='v'>{html.escape(str(c['value']))}<small>{html.escape(c.get('unit', ''))}</small></div>"
+                     f"{sub}</div>")
+    st.markdown(f"<div class='so-stats'>{''.join(parts)}</div>", unsafe_allow_html=True)
+
+
+def alert_card(key: str, tone: str, eyebrow: str, title: str, desc: str, button: str | None = None,
+               on_click=None, args: tuple = (), primary: bool = False) -> None:
+    """할 일 한 가지를 한 문장 + 단추 하나로. key 는 화면 안에서 겹치지 않게."""
+    with st.container(border=True, key=f"alert_{tone}_{key}"):
+        left, right = st.columns([3, 1.3], vertical_alignment="center")
+        left.markdown(f"<div class='so-al-eb'>{html.escape(eyebrow)}</div><div class='so-al-t'>{html.escape(title)}</div>"
+                      f"<div class='so-al-d'>{html.escape(desc)}</div>", unsafe_allow_html=True)
+        if button:
+            right.button(button, key=f"btn_{key}", on_click=on_click, args=args, width="stretch",
+                         type="primary" if primary else "secondary")
