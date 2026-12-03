@@ -36,3 +36,21 @@ def test_save_decision_on_day_page_then_status_board(_temp_store, monkeypatch):
     board.run()
     need = next((d.value for d in board.dataframe if "비고" in d.value.columns), None)
     assert need is None or rid not in set(need["요청"])          # 처리 결정한 요청은 '확인 필요'에서 빠진다
+
+
+def test_high_priority_undecided_first_and_notice(_temp_store, monkeypatch):
+    """현황 '처리하기'로 넘어오면 높음·미결정 건을 안내하고, 못 맡은 요청 표 맨 위에 둔다."""
+    monkeypatch.setenv("SEORON_TODAY", "2026-12-03")
+    from streamlit.testing.v1 import AppTest
+    day = AppTest.from_file(str(ROOT / "app" / "day_compare.py"), default_timeout=300)
+    day.session_state["goto_date"] = DAY
+    day.session_state["goto_focus"] = "decide"
+    day.run()
+    assert not day.exception, [e.message for e in day.exception]
+    table = next(d.value for d in day.dataframe if "왜 못 맡았나" in d.value.columns)
+    pri = list(table["우선순위"])
+    n_hi = pri.count("높음 · 먼저 처리")
+    assert n_hi > 0 and pri[:n_hi] == ["높음 · 먼저 처리"] * n_hi       # 맨 위에 모여 있다
+    notice = next(w.value for w in day.warning if "처리 결정이 필요한 우선순위 높음" in w.value)
+    assert all(rid in notice for rid in table["요청"][:n_hi])
+    assert day.selectbox(key="dec_rid_AI 최적화").value == table["요청"].iloc[0]   # 결정 폼도 그 건부터

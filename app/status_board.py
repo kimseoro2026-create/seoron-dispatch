@@ -87,6 +87,12 @@ def _go_day(day: str) -> None:
     st.switch_page("day_compare.py")
 
 
+def _go_decide(day: str) -> None:
+    """배정·승인으로 가서 처리 결정이 필요한 높음 건을 맨 위에 안내한다."""
+    st.session_state["goto_focus"] = "decide"
+    _go_day(day)
+
+
 def _set_filter(name: str) -> None:
     st.session_state["status_filter"] = name
 
@@ -186,11 +192,11 @@ if need_hi:
     alerts.append(("decide", "red", "처리 결정 필요",
                    f"퇴원 {hp_days}일 이내 어르신 요청 {len(need_hi)}건을 배정하지 못했습니다.",
                    "못 맡은 이유를 보고 시간 조정·다른 날·외부 연계·근무 변경 중에서 정해 주세요.",
-                   "처리하기", _go_day, (date,), True))
+                   "처리하기", _go_decide, (date,), True))
 elif _undecided:
     alerts.append(("decide", "gray", "처리 결정", f"배정 못 한 요청 {_undecided}건의 처리 방법이 아직 없습니다.",
                    "우선순위 일반 요청입니다. 배정·승인 화면에서 처리 결정을 남길 수 있습니다.",
-                   "처리하기", _go_day, (date,), False))
+                   "처리하기", _go_decide, (date,), False))
 
 if c[STATUS_PROPOSED]:
     alerts.append(("approve", "blue", "확정 대기", f"배정안 {c[STATUS_PROPOSED]}건이 담당자 확정을 기다립니다.",
@@ -308,7 +314,8 @@ with st.container(border=True, key="req_list"):
                 st.caption("'누구도 맡을 수 없음'이면 근무·휴게 규칙상 어느 인력도 할 수 없는 요청입니다. "
                            "시간 조정, 다른 날, 다른 기관·가족 연계, 그날 근무 변경 중에서 정해 주세요.")
             if r["status"] != STATUS_CONFIRMED:
-                st.button(f"{date} 배정·승인에서 처리하기", key="go_detail", on_click=_go_day, args=(date,))
+                st.button(f"{date} 배정·승인에서 처리하기", key="go_detail",
+                          on_click=_go_decide if r["status"] == STATUS_UNASSIGNED else _go_day, args=(date,))
 
 with st.expander("상태별 건수 자세히"):
     cols = st.columns(3) + st.columns(3)

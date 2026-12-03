@@ -200,6 +200,7 @@ with st.sidebar:
     if not _has_future:
         st.caption("운영 기간이 지나 지난 날짜를 보여 줍니다.")
     _goto = st.session_state.pop("goto_date", None)
+    _focus = st.session_state.pop("goto_focus", None)       # 오늘의 현황 '처리하기'에서 넘어오면 "decide"
     if _goto in dates:
         st.session_state["dc_date"] = _goto
     if st.session_state.get("dc_date") not in dates:
@@ -366,6 +367,16 @@ if results:
             "계산 상태": STATUS_KO.get(d["meta"]["status"], d["meta"]["status"]),
         })
 
+    if _focus == "decide" and "AI 최적화" in results and results["AI 최적화"]["usable"]:
+        _req = {r_["request_id"]: r_ for r_ in results["AI 최적화"]["inst"].as_instance()["requests"]}
+        _dec = _store.unassigned_decisions(date)
+        _hi_open = [u["request_id"] for u in results["AI 최적화"]["unassigned"]
+                    if int(_req.get(u["request_id"], {}).get("priority", 1)) >= 2
+                    and (u["request_id"] not in _dec or _dec[u["request_id"]]["decision"] == "보류")]
+        if _hi_open:
+            st.warning(f"**처리 결정이 필요한 우선순위 높음 {len(_hi_open)}건:** {', '.join(_hi_open)}  \n"
+                       "② 확인 맨 아래 '못 맡은 요청' 표 맨 위에 '높음 · 먼저 처리'로 있습니다. "
+                       "그 아래 '못 맡은 요청 처리 결정 남기기'에서 결정을 저장하면 오늘의 현황에서 빠집니다.")
     st.subheader(f"① {date} AI 배정 결과")
     st.caption("AI가 근무시간·점심 휴게·자격·병원 예약 시각을 모두 지키면서 짠 이 날의 배정안입니다. "
                "아래 ②에서 누가 언제 어디로 가는지 확인하고, ③에서 승인하면 확정됩니다.")
@@ -595,14 +606,26 @@ def _unassigned_rows(d: dict) -> list[dict]:
         tmap, wt = None, None
     decided = _store.unassigned_decisions(date)
     rows = []
-    for u in d["unassigned"]:
+
+    def _open(dec) -> bool:          # 결정 안 했거나 보류 = 아직 처리할 것
+        return dec is None or dec["decision"] == "보류"
+
+    def _order(u):
+        r_ = req_by_id.get(u["request_id"]) or {}
+        hi = int(r_.get("priority", 1)) >= 2
+        op = _open(decided.get(u["request_id"]))
+        # 높음·미결정 → 일반·미결정 → 결정함, 같은 묶음은 늦어도 시작할 시각 순
+        return (0 if hi and op else 1 if op else 2, int(r_.get("latest_start_min", 0)), u["request_id"])
+
+    for u in sorted(d["unassigned"], key=_order):
         r_ = req_by_id.get(u["request_id"])
         dec = decided.get(u["request_id"])
         rows.append({
             "요청": u["request_id"],
             "서비스": SERVICE_KO.get(r_["service_type"], "") if r_ else "",
             "희망 시작": f"{_hhmm(r_['earliest_start_min'])}~{_hhmm(r_['latest_start_min'])}" if r_ else "",
-            "우선순위": ("높음" if int(r_.get("priority", 1)) >= 2 else "일반") if r_ else "",
+            "우선순위": (("높음 · 먼저 처리" if _open(dec) else "높음") if int(r_.get("priority", 1)) >= 2
+                         else "일반") if r_ else "",
             # 엔진이 빈 일정 시험(planner.diagnose)으로 붙인 설명을 먼저 쓴다. 없으면(예전 결과) 화면에서 다시 시험한다.
             "왜 못 맡았나": u.get("detail") or (explain(r_) if tmap is not None else "진단 불가"),
             "확실성": {"verified": "확인됨 (누가 맡아도 불가능)", "diagnostic": "추정",
