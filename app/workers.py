@@ -25,7 +25,8 @@ from store.impact import confirmed_conflicts
 DATA = ROOT / "data" / "processed"
 SAMPLE = ROOT / "fixtures" / "import" / "sample_shifts.csv"
 SKILL_KO = {"hospital_escort": "병원동행", "household_support": "가사지원"}
-TRANSPORT = ["자동차", "대중교통", "도보"]
+TRANSPORT = ["대중교통", "자동차", "도보"]
+BREAK_MODES = ["규정대로 (12~14시 중 비는 1시간)", "정한 시각 (개별 계약)"]
 
 store = Store()
 
@@ -65,7 +66,29 @@ def _profile_of(row, profiles: dict) -> dict:
     return {"skills": [{"code": s.strip(), "valid_to": None} for s in str(row.skills).split(",") if s.strip()],
             "shift_start_min": int(row.shift_start_min), "shift_end_min": int(row.shift_end_min),
             "break_start_min": int(row.break_start_min), "break_minutes": int(row.break_minutes),
-            "max_work_minutes": int(row.max_work_minutes), "active": True, "transport_modes": ["자동차"], "region": ""}
+            "max_work_minutes": int(row.max_work_minutes), "active": True, "transport_modes": ["대중교통"], "region": ""}
+
+
+def _break_text(start, minutes, s_start, s_end) -> str:
+    from planner.breaks import setting_label
+    return setting_label(int(start), int(minutes), int(s_start), int(s_end))
+
+
+def _break_inputs(cols, start, minutes, s_start, s_end, key: str):
+    """휴게 방식(규정대로 / 정한 시각)과 시각·길이 입력 → (휴게 시작 분, 길이 분).
+
+    규정대로면 휴게 시작을 규정 창 시작(12:00)으로 저장한다. 계산할 때 12~14시 중 비는 1시간을 엔진이 고른다.
+    정한 시각이 규정 창 안이면 계산에서는 규정대로와 같아진다(창 안에서는 엔진이 고름)."""
+    from planner.data import break_rule
+    lo, hi, _flex = break_rule()
+    inside = lo <= int(start) and int(start) + int(minutes) <= hi
+    mode = cols[0].selectbox("휴게 방식", BREAK_MODES, index=0 if inside else 1, key=f"bm_{key}",
+                             help="근무 규정: 휴게는 12~14시 중 1시간. 그 안에서 일정이 비는 시각을 계산이 고릅니다. "
+                                  "개별 계약으로 다른 시각에 쉬는 인력만 '정한 시각'을 고르세요.")
+    t = cols[1].time_input("정한 휴게 시각", value=_t(int(start) if not inside else lo), step=600, key=f"bt_{key}",
+                           help="'정한 시각'일 때만 씁니다. 12~14시 안의 시각이면 규정대로와 같게 계산됩니다.")
+    n = cols[2].number_input("휴게(분)", min_value=0, max_value=180, value=int(minutes), step=10, key=f"bl_{key}")
+    return (lo if mode == BREAK_MODES[0] else _mins(t)), int(n)
 
 
 def _show_conflicts(dates: list[str]) -> None:
@@ -94,7 +117,7 @@ for r in base.itertuples():
         "수행 서비스(자격 기한)": ", ".join(SKILL_KO.get(s["code"], s["code"]) + (f"(~{s['valid_to']})" if s.get("valid_to") else "")
                                     for s in p["skills"]) or "-",
         "근무": f"{_hhmm(p['shift_start_min'])}~{_hhmm(p['shift_end_min'])}",
-        "휴게": f"{_hhmm(p['break_start_min'])}부터 {p['break_minutes']}분",
+        "휴게": _break_text(p["break_start_min"], p["break_minutes"], p["shift_start_min"], p["shift_end_min"]),
         "하루 최대(분)": p["max_work_minutes"],
         "상태": "활동" if p.get("active", True) else "중지",
         "이동수단": ", ".join(p.get("transport_modes") or []),
@@ -102,7 +125,8 @@ for r in base.itertuples():
         "설정": f"변경됨({profiles[r.worker_id]['_actor']})" if r.worker_id in profiles else "기본 자료",
     })
 st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
-st.caption("이동시간은 자동차 기준으로만 계산합니다. 이동수단·권역은 기록용이며 아직 배정 계산에 쓰지 않습니다. "
+st.caption("배정 계산은 인력 모두 대중교통으로 다닌다고 보고 이동시간을 잡습니다(근무 중 어르신 댁 사이 이동, 출근 이동은 넣지 않음). "
+           "표의 이동수단·권역은 기록용이라 계산에 쓰지 않습니다. 휴게는 규정(12~14시 중 1시간) 안에서 계산이 비는 시각을 고릅니다. "
            "출발지는 이동시간 자료와 묶여 있어 여기서 바꾸지 않습니다.")
 
 # ── 인력 한 명 고치기 ────────────────────────────────────────────────────
@@ -123,21 +147,21 @@ with st.form(f"worker_form_{wid}"):
                               key=f"until_{wid}_{code}")
         if on:
             new_skills.append({"code": code, "valid_to": until.isoformat() if limited else None})
-    c1, c2, c3, c4 = st.columns(4)
+    c1, c2 = st.columns(2)
     s_start = c1.time_input("근무 시작", value=_t(p["shift_start_min"]), step=600)
     s_end = c2.time_input("근무 끝", value=_t(p["shift_end_min"]), step=600)
-    b_start = c3.time_input("휴게 시작", value=_t(p["break_start_min"]), step=600)
-    b_len = c4.number_input("휴게(분)", min_value=0, max_value=180, value=int(p["break_minutes"]), step=10)
+    b_start, b_len = _break_inputs(st.columns(3), p["break_start_min"], p["break_minutes"],
+                                   p["shift_start_min"], p["shift_end_min"], key=f"p_{wid}")
     c5, c6, c7 = st.columns(3)
     max_work = c5.number_input("하루 최대 근무(분)", min_value=60, max_value=720, value=int(p["max_work_minutes"]), step=30)
-    transport = c6.multiselect("이동수단(기록용)", TRANSPORT, default=[t for t in p.get("transport_modes") or [] if t in TRANSPORT])
+    transport = c6.multiselect("이동수단(기록용, 계산은 대중교통)", TRANSPORT, default=[t for t in p.get("transport_modes") or [] if t in TRANSPORT])
     region = c7.text_input("권역(기록용)", value=p.get("region") or "")
     active = st.checkbox("활동 중", value=p.get("active", True), help="끄면 모든 날짜의 배정 후보에서 빠집니다.")
     actor = st.text_input("처리자", placeholder="담당자 이름")
     submitted = st.form_submit_button("저장", type="primary")
 if submitted:
     new = {"skills": new_skills, "shift_start_min": _mins(s_start), "shift_end_min": _mins(s_end),
-           "break_start_min": _mins(b_start), "break_minutes": int(b_len), "max_work_minutes": int(max_work),
+           "break_start_min": int(b_start), "break_minutes": int(b_len), "max_work_minutes": int(max_work),
            "active": active, "transport_modes": transport, "region": region.strip()}
     try:
         store.save_worker_profile(wid, new, actor=actor.strip())
@@ -157,18 +181,18 @@ with st.form(f"shift_form_{s_date}_{s_wid}"):
     off = st.checkbox("이날 휴무")
     cur = store.day_shifts(s_date).get(s_wid) or {}
     sp = _profile_of(next(r for r in base.itertuples() if r.worker_id == s_wid), profiles)
-    c1, c2, c3, c4 = st.columns(4)
+    c1, c2 = st.columns(2)
     ds = c1.time_input("근무 시작", value=_t(cur.get("start_min", sp["shift_start_min"])), step=600)
     de = c2.time_input("근무 끝", value=_t(cur.get("end_min", sp["shift_end_min"])), step=600)
-    dbs = c3.time_input("휴게 시작", value=_t(cur.get("break_start_min", sp["break_start_min"])), step=600)
-    dbl = c4.number_input("휴게(분)", min_value=0, max_value=180, value=int(cur.get("break_minutes", sp["break_minutes"])),
-                          step=10)
+    dbs, dbl = _break_inputs(st.columns(3), cur.get("break_start_min", sp["break_start_min"]),
+                             cur.get("break_minutes", sp["break_minutes"]), sp["shift_start_min"], sp["shift_end_min"],
+                             key=f"d_{s_date}_{s_wid}")
     s_actor = st.text_input("처리자", placeholder="담당자 이름", key="shift_actor")
     s_sub = st.form_submit_button("이날 근무 저장")
 if s_sub:
     row_in = {"worker_id": s_wid, "service_date": s_date, "off": off}
     if not off:
-        row_in.update(start_min=_mins(ds), end_min=_mins(de), break_start_min=_mins(dbs), break_minutes=int(dbl))
+        row_in.update(start_min=_mins(ds), end_min=_mins(de), break_start_min=int(dbs), break_minutes=int(dbl))
     try:
         sm = store.upsert_shifts([row_in], actor=s_actor.strip(), source="화면")
     except ValueError as e:
@@ -182,7 +206,7 @@ if shifts:
     st.dataframe(pd.DataFrame([{
         "날짜": x["service_date"], "인력": x["worker_id"],
         "근무": "휴무" if x["off"] else f"{_hhmm(x['start_min'])}~{_hhmm(x['end_min'])}",
-        "휴게": "" if x["off"] else f"{_hhmm(x['break_start_min'])}부터 {x['break_minutes']}분",
+        "휴게": "" if x["off"] else _break_text(x["break_start_min"], x["break_minutes"], x["start_min"], x["end_min"]),
         "출처": x["source"], "처리자": x["actor"],
     } for x in shifts]), hide_index=True, width="stretch")
     with st.expander("날짜별 근무 지우기(기본 근무로 되돌림)"):

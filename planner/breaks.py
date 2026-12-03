@@ -41,3 +41,16 @@ def label(worker: dict) -> str:
     if hi == lo:
         return f"{hm(lo)}부터 {dur}분"
     return f"{hm(lo)}~{hm(hi + dur)} 중 {dur}분"
+
+
+def setting_label(break_start: int, break_minutes: int, shift_start: int, shift_end: int) -> str:
+    """인력 설정(휴게 시작·길이)이 계산에서 어떻게 쓰이는지 화면용 말로.
+
+    계산과 같은 판단(planner.data.apply_break_window)을 쓴다: 규정 창(12~14시) 안이면 '12:00~14:00 중 60분'
+    (엔진이 비는 시각을 고름), 창 밖이면 '15:00부터 60분'(고정, 개별 계약)."""
+    from planner.data import apply_break_window, break_rule
+    w = {"break_start_min": int(break_start), "break_minutes": int(break_minutes),
+         "shift_start_min": int(shift_start), "shift_end_min": int(shift_end)}
+    if break_rule()[2]:
+        w = apply_break_window([w])[0]
+    return label(w)
