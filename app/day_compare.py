@@ -942,7 +942,7 @@ else:
                 "인력": a["worker_id"],
                 "도착 시각": _hhmm(a["arrive_min"]),
                 "서비스": "병원동행" if req["service_type"] == "hospital_escort" else "가사지원",
-                "지금 상태": "확정됨" if done else "제안",
+                "지금 상태": "확정" if done else "확정 대기",
                 "기존 대비": "확정됨(잠금)" if done else _vs_prev(a["request_id"], a),
                 "근거": _basis(req, a),
                 "결정": "보류" if done else fill,

@@ -151,13 +151,15 @@ info_strip([
 # ── 숫자 카드(아래 목록과 같은 행으로 센다) ─────────────────────────────────
 _wait = c[STATUS_NOT_RUN] + c[STATUS_NEEDS_REVIEW]
 _undecided = sum(1 for r in rows if needs_decision(r))
+need_hi = [r for r in rows if needs_decision(r) and r["priority"] >= 2]
 stat_cards([
     {"label": "들어온 요청", "value": c["total"], "unit": "건", "tone": "blue",
      "sub": f"계산 전·자료 확인 {_wait}건" if _wait else "모두 배정 계산에 들어감"},
     {"label": "확정", "value": c[STATUS_CONFIRMED], "unit": "건", "tone": "green",
      "sub": f"확정 대기 {c[STATUS_PROPOSED]}건"},
     {"label": "배정 못 한 요청", "value": c[STATUS_UNASSIGNED], "unit": "건", "tone": "red",
-     "sub": f"처리 결정 필요 {_undecided}건" if _undecided else "모두 처리 결정함"},
+     "sub": (f"처리 결정 필요 {_undecided}건" + (f" · 그중 높음 {len(need_hi)}건" if need_hi else ""))
+     if _undecided else "모두 처리 결정함"},
     {"label": "돌봄받을 어르신", "value": c["planned_people"], "unit": "명", "tone": "gray",
      "sub": f"확정 {c['confirmed_people']}명 · 같은 분 2건은 1명"},
 ])
@@ -187,11 +189,12 @@ if late or soon:
                    f"{r0['request_id']} · {SERVICE_KO[r0['service_type']]} · {_hhmm(r0['latest_start_min'])}까지 시작",
                    "목록 보기", _set_filter, ("확인 필요",), False))
 
-need_hi = [r for r in rows if needs_decision(r) and r["priority"] >= 2]
 if need_hi:
-    alerts.append(("decide", "red", "처리 결정 필요",
+    _rest = _undecided - len(need_hi)
+    alerts.append(("decide", "red", "처리 결정 필요 · 높음 먼저",
                    f"퇴원 {hp_days}일 이내 어르신 요청 {len(need_hi)}건을 배정하지 못했습니다.",
-                   "못 맡은 이유를 보고 시간 조정·다른 날·외부 연계·근무 변경 중에서 정해 주세요.",
+                   "못 맡은 이유를 보고 시간 조정·다른 날·외부 연계·근무 변경 중에서 정해 주세요."
+                   + (f" 일반 요청 {_rest}건도 처리 결정이 남아 있습니다." if _rest else ""),
                    "처리하기", _go_decide, (date,), True))
 elif _undecided:
     alerts.append(("decide", "gray", "처리 결정", f"배정 못 한 요청 {_undecided}건의 처리 방법이 아직 없습니다.",
@@ -240,7 +243,7 @@ for i in range(0, len(alerts), 2):
 # ── 요청 목록 ─────────────────────────────────────────────────────────────
 with st.container(border=True, key="req_list"):
     st.markdown(f"<div class='so-eyebrow'>{_kdate(date)} 요청</div>", unsafe_allow_html=True)
-    st.subheader(f"요청 {len(rows)}건")
+    _title = st.empty()
     counts = {"전체": len(rows), "확인 필요": len(first)}
     for stt in (STATUS_CONFIRMED, STATUS_PROPOSED, STATUS_UNASSIGNED, STATUS_NEEDS_REVIEW, STATUS_NOT_RUN,
                 STATUS_CANCELLED):
@@ -256,6 +259,11 @@ with st.container(border=True, key="req_list"):
         shown = first
     else:
         shown = [r for r in rows if SHOW[r["status"]] == pick]
+    # 거른 목록도 '높음 · 처리 결정 필요'를 먼저, 그다음 우선순위·희망 시작 순(배정·승인 표와 같은 순서)
+    if pick not in ("전체", "확인 필요"):
+        shown = sorted(shown, key=lambda r: (not (r["priority"] >= 2 and needs_decision(r)), -r["priority"],
+                                             r["latest_start_min"], r["request_id"]))
+    _title.subheader(f"요청 {len(rows)}건" if pick == "전체" else f"{pick} {len(shown)}건 (전체 요청 {len(rows)}건)")
 
     def _note(r) -> str:
         if r["status"] == STATUS_UNASSIGNED:
