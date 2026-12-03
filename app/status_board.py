@@ -128,8 +128,8 @@ _wait = c[STATUS_NOT_RUN] + c[STATUS_NEEDS_REVIEW]
 kpi_cards([
     {"tag": date, "tone": "teal", "icon": "assignment", "value": c["total"], "unit": "건", "label": "들어온 요청",
      "sub": f"계산 전·확인 필요 {_wait}건" if _wait else "모두 계산에 들어감"},
-    {"tag": algorithm, "tone": "blue", "icon": "route", "value": c[STATUS_PROPOSED], "unit": "건", "label": "배정 제안",
-     "sub": f"확정 {c[STATUS_CONFIRMED]}건"},
+    {"tag": algorithm, "tone": "blue", "icon": "route", "value": c[STATUS_CONFIRMED] + c[STATUS_PROPOSED], "unit": "건",
+     "label": "배정안 (확정 + 제안)", "sub": f"확정 {c[STATUS_CONFIRMED]}건 · 확정 대기 {c[STATUS_PROPOSED]}건"},
     {"tag": "확인 필요", "tone": "red", "icon": "person_off", "value": c[STATUS_UNASSIGNED], "unit": "건",
      "label": "못 맡은 요청", "sub": f"먼저 볼 것 {len(first)}건"},
     {"tag": "고유 인원", "tone": "gray", "icon": "volunteer_activism", "value": c["planned_people"], "unit": "명",

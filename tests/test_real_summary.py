@@ -87,3 +87,16 @@ def test_lab_flexible_break_passes_to_experiment(monkeypatch, tmp_path):
     except Exception:
         pass   # 저장 단계의 열 부족은 상관없다 — 전달만 본다
     assert seen.get("flexible_break") is True
+
+
+def test_effect_view_splits_rule_effect_from_ai_effect():
+    """휴게 운영을 바꾼 효과와 AI 효과를 따로 낸다(합치면 휴게 효과가 AI 효과처럼 보인다)."""
+    from simulator.real_summary import effect_view
+    base = pd.DataFrame([_day("request_order", 20), _day("optimize", 21)])
+    flex = pd.DataFrame([_day("request_order", 24), _day("optimize", 25)])
+    v = effect_view(base, flex)
+    assert v["gain"] == 5.0                # 합계: 휴게 모두 12시 신청순 → 고른 운영 AI
+    assert v["rule_gain"] == 4.0           # 같은 신청순끼리 휴게 운영만 바꾼 효과
+    assert v["ai_gain"] == 1.0             # 같은 휴게 운영에서 AI − 신청순
+    assert v["same_rule_now"] == 24.0
+    assert v["ai_gain_pct"] == (25 / 24 - 1) * 100

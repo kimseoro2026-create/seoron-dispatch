@@ -55,11 +55,15 @@ def _by_day(d: pd.DataFrame, algo: str) -> pd.Series:
 def effect_view(base: pd.DataFrame, chosen: pd.DataFrame) -> dict:
     """효과 요약 화면의 숫자. base = 휴게 모두 12시(지금 운영), chosen = 고른 휴게 운영. 같은 부하율이어야 한다.
 
-    '지금 방식'은 base 의 신청순이다. 더 돌본 어르신은 같은 날·같은 시드끼리 (chosen 최적화 − base 신청순)의 평균.
+    '지금 방식'은 base 의 신청순이다. 더 돌본 어르신은 같은 날·같은 시드끼리 (chosen 최적화 − base 신청순)의 평균(gain).
+    gain = rule_gain(휴게 운영만 바꾼 효과, 신청순끼리) + ai_gain(같은 휴게 운영에서 AI − 신청순).
     """
     now = _by_day(base, "request_order")
     ai = _by_day(chosen, "optimize")
     diff = (ai - now).dropna()
+    same_now = _by_day(chosen, "request_order")
+    ai_diff = (ai - same_now).dropna()          # 같은 휴게 운영에서 AI − 신청순 (AI 효과)
+    rule_diff = (same_now - now).dropna()       # 같은 신청순에서 휴게 운영만 바꾼 효과
     near = _by_day(chosen, "nearest")
     vs_near = (ai - near).dropna()
     opt = chosen[chosen["algorithm"] == "optimize"]
@@ -70,6 +74,10 @@ def effect_view(base: pd.DataFrame, chosen: pd.DataFrame) -> dict:
         "means": {k: float(v) for k, v in means.items()},
         "gain": float(diff.mean()),
         "gain_pct": float(ai.mean() / now.mean() - 1) * 100 if now.mean() else float("nan"),
+        "same_rule_now": float(same_now.mean()),
+        "ai_gain": float(ai_diff.mean()),
+        "ai_gain_pct": float(ai.mean() / same_now.mean() - 1) * 100 if same_now.mean() else float("nan"),
+        "rule_gain": float(rule_diff.mean()),
         "vs_nearest": float(vs_near.mean()),
         "vs_nearest_win": int((vs_near > 0).sum()),
         "vs_nearest_lose": int((vs_near < 0).sum()),

@@ -602,7 +602,7 @@ def _unassigned_rows(d: dict) -> list[dict]:
             "요청": u["request_id"],
             "서비스": SERVICE_KO.get(r_["service_type"], "") if r_ else "",
             "희망 시작": f"{_hhmm(r_['earliest_start_min'])}~{_hhmm(r_['latest_start_min'])}" if r_ else "",
-            "우선순위": ("높음" if int(r_.get("priority", 1)) >= 2 else "보통") if r_ else "",
+            "우선순위": ("높음" if int(r_.get("priority", 1)) >= 2 else "일반") if r_ else "",
             # 엔진이 빈 일정 시험(planner.diagnose)으로 붙인 설명을 먼저 쓴다. 없으면(예전 결과) 화면에서 다시 시험한다.
             "왜 못 맡았나": u.get("detail") or (explain(r_) if tmap is not None else "진단 불가"),
             "확실성": {"verified": "확인됨 (누가 맡아도 불가능)", "diagnostic": "추정",

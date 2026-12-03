@@ -88,9 +88,17 @@ v = effect_view(base_df, chosen_df)
 m1, m2, m3, m4 = st.columns(4)
 m1.metric("지금 방식", f"{v['now']:.1f}명", help="신청순 배정, 휴게 모두 12시. 하루에 제때 돌봄받은 어르신(같은 분 2건은 1명).")
 m2.metric("AI 최적화", f"{v['means']['optimize']:.1f}명",
-          delta=f"{v['gain']:+.1f}명 ({v['gain_pct']:+.1f}%)", help=f"휴게 {BREAK[brk]} 운영에서. 같은 날·같은 시드끼리 지금 방식과 비교한 평균 차이입니다.")
+          delta=f"{v['ai_gain']:+.1f}명 ({v['ai_gain_pct']:+.1f}%)",
+          help=f"휴게 {BREAK[brk]} 운영에서. 같은 휴게 운영의 신청순({v['same_rule_now']:.1f}명)과 "
+               "같은 날·같은 시드끼리 비교한 평균 차이입니다(AI 배정만의 효과).")
 m3.metric("추가 인건비", "0원", help="인력 수와 근무시간은 그대로이고, 휴게 시각만 바꿉니다(유급시간 같음).")
 m4.metric("규칙 위반", f"{v['violations']}건", help=f"이 화면의 계산 {v['n_runs']:,}번 모두 독립 검증기로 다시 검사했습니다.")
+
+if brk != "base":
+    st.info(f"**나눠 보기** — 지금 방식 {v['now']:.1f}명 → 휴게 운영을 '{BREAK[brk]}'로 바꾼 효과 "
+            f"**{v['rule_gain']:+.1f}명**(신청순끼리) → AI 배정 효과 **{v['ai_gain']:+.1f}명**(같은 휴게 운영끼리) "
+            f"→ {v['means']['optimize']:.1f}명. 합계 {v['gain']:+.1f}명 중 휴게 운영 몫이 AI 몫보다 크면, "
+            "늘어난 어르신은 주로 휴게 규칙 덕분입니다.")
 
 rows = [{"구분": "지금 방식 (신청순 · 모두 12시)", "어르신(명/일)": v["now"], "색": "지금"}] if brk != "base" else []
 for a in ("request_order", "nearest", "optimize"):
@@ -107,7 +115,7 @@ chart = alt.Chart(bars).mark_bar(cornerRadiusEnd=4, height=22).encode(
     tooltip=["구분", "어르신(명/일)"],
 ).properties(height=46 * len(bars))
 text = chart.mark_text(align="left", dx=4).encode(text="어르신(명/일):Q", color=alt.value("#888888"))
-st.altair_chart(chart + text, use_container_width=True)
+st.altair_chart(chart + text, width="stretch")
 
 st.caption(f"AI 최적화 − 근거리: 하루 {v['vs_nearest']:+.2f}명 · 같은 날·같은 시드 {v['n_pairs']}번 비교 중 "
            f"더 많이 돌본 날 {v['vs_nearest_win']}, 적게 돌본 날 {v['vs_nearest_lose']} · "
