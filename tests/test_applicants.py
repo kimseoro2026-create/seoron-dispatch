@@ -166,3 +166,45 @@ def test_page_flow_example_import_approve_then_worker_list(_temp_store):
     table = wk.dataframe[0].value
     row = table[table["인력"] == wid].iloc[0]
     assert row["설정"].startswith("지원자 등록") and row["근무"] == "09:00~18:00"   # 첫 지원자는 종일
+
+
+def test_page_auto_imports_sheet_responses(_temp_store, monkeypatch):
+    """구글 시트가 연결되면 화면을 여는 것만으로 바른 응답이 '대기'로 들어온다(승인은 자동으로 하지 않음).
+    오류 행은 넣지 않고 따로 보여주고, 시트를 못 읽으면 목록을 바꾸지 않고 오류로 알린다."""
+    if not (ROOT / "data" / "processed" / "workers.csv").exists():
+        pytest.skip("생성 데이터 없음")
+    import csv
+    import io
+
+    import adapters.google_sheet as gs
+    from streamlit.testing.v1 import AppTest
+    table = list(csv.reader(io.StringIO(SAMPLE.read_text(encoding="utf-8-sig"))))
+    header, rows = table[0], table[1:3] + [table[3][:-1] + [""]]        # 셋째 응답은 동의 없음
+    sheet = {"rows": rows, "fail": False}
+
+    def fake_read(cfg, session=None):
+        if sheet["fail"]:
+            raise gs.SheetError("시트를 읽을 권한이 없습니다")
+        return header, [list(r) for r in sheet["rows"]], "설문지 응답 시트1"
+    monkeypatch.setattr(gs, "read_values", fake_read)
+
+    at = AppTest.from_file(str(ROOT / "app" / "applicants.py"), default_timeout=120)
+    at.secrets["google_sheet"] = {"spreadsheet_id": "test-sheet"}
+    at.secrets["gcp_service_account"] = {"client_email": "reader@test.iam.gserviceaccount.com"}
+    at.run()
+    assert not at.exception, [e.message for e in at.exception]
+    st_ = Store(_temp_store)
+    got = st_.applicants()
+    assert [a["name"] for a in got] == ["가상지원1", "가상지원2"] and {a["status"] for a in got} == {"대기"}
+    assert any("새 지원자 2명" in s.value for s in at.success), [s.value for s in at.success]
+    assert any("확인이 필요한 응답 1줄" in w.value for w in at.warning)
+    assert not st_.applicants("승인")                                     # 승인은 자동으로 하지 않는다
+
+    sheet["rows"] = rows[:2] + [table[3]]                                # 동의를 채워 다시 제출
+    at.button(key="ap_sheet_now").click().run()
+    assert not at.exception, [e.message for e in at.exception]
+    assert len(st_.applicants()) == 3 and any("새 지원자 1명" in s.value for s in at.success)
+
+    sheet["fail"] = True
+    at.button(key="ap_sheet_now").click().run()
+    assert any("읽지 못했습니다" in e.value for e in at.error) and len(st_.applicants()) == 3

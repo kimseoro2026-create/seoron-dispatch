@@ -1,12 +1,13 @@
 """지원자 리스트 (2026-12-03) — 퇴원환자 단기집중 서비스 돌봄 인력 지원자를 관리한다.
 
-흐름: 지원자가 구글 폼 제출 → [새 응답 불러오기](구글 시트 자동 / CSV 올리기 / 예시 응답) → '대기'
+흐름: 지원자가 구글 폼 제출 → 구글 시트 자동 불러오기(화면이 열려 있는 동안 1분마다) 또는 CSV 올리기·예시 응답 → '대기'
       → 복지사가 자격증(또는 경력)을 직접 확인 → 승인하면 인력·근무의 인력 목록에 등록(다음 계산부터 배정 후보).
 AI 는 자격을 판정하지 않는다. 승인 전에는 배정에 쓰지 않는다. 출발 위치는 고른 동의 중심(대략 위치)이다.
 """
 from __future__ import annotations
 
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -27,6 +28,9 @@ DATA = ROOT / "data" / "processed"
 SAMPLE = ROOT / "fixtures" / "applicants" / "sample_responses.csv"
 SKILL_KO = {"hospital_escort": "병원동행", "household_support": "가사지원"}
 STATUS_ORDER = ["대기", "보류", "승인", "반려"]
+AUTO_ACTOR = "자동(구글 시트)"   # 자동 불러오기 기록의 처리자. 승인은 자동으로 하지 않는다.
+AUTO_EVERY_SEC = 60              # 화면이 열려 있는 동안 시트를 다시 읽는 간격
+READ_TTL_SEC = 20                # 화면을 누를 때마다 시트를 다시 읽지 않도록 잠깐 기억
 
 store = Store()
 page_css()
@@ -73,19 +77,63 @@ if not cfg:
     st.caption("구글 시트 자동 불러오기가 아직 연결되지 않았습니다. 연결 방법은 docs/applicant_form_guide.md 를 봐 주세요. "
                "그전에는 구글 폼의 '응답 → CSV 다운로드' 파일을 올리면 됩니다.")
 
+
+
+@st.cache_data(ttl=READ_TTL_SEC, show_spinner=False)
+def _read_sheet(spreadsheet_id: str, sheet: str | None) -> tuple[list[str], list[list[str]], str]:
+    """시트 읽기(잠깐 기억). 실패(SheetError)는 기억하지 않아 다음에 다시 읽는다. 키는 인자로 넘기지 않는다."""
+    return read_values({**cfg, "spreadsheet_id": spreadsheet_id, "sheet": sheet})
+
+
+def sync_sheet(force: bool = False) -> dict | None:
+    """구글 시트의 응답을 읽어 바른 행을 '대기'로 넣는다 → {result, rows, bad, tab, at} (실패하면 SheetError).
+
+    넣기만 한다: 같은 연락처는 store 규칙대로(대기면 내용 갱신, 처리한 사람은 그대로). 승인은 복지사가 한다.
+    오류 행(동의·연락처 없음 등)은 넣지 않고 돌려준다.
+    """
+    if force:
+        _read_sheet.clear()
+    header, rows, tab = _read_sheet(cfg["spreadsheet_id"], cfg.get("sheet"))
+    parsed_ = parse_rows(header, rows, DONGS)
+    if parsed_.error:
+        raise SheetError(parsed_.error)
+    ok_ = [r.data for r in parsed_.rows if r.data]
+    res = (store.import_applicants(ok_, actor=AUTO_ACTOR, source=f"구글 시트 '{tab}'") if ok_
+           else {"new": 0, "updated": 0, "unchanged": 0, "decided": 0, "new_ids": []})
+    return {"result": res, "rows": len(parsed_.rows), "bad": [r for r in parsed_.rows if r.errors], "tab": tab,
+            "at": time.strftime("%H:%M:%S", time.localtime())}
+
+
+def _sheet_panel() -> None:
+    l, r = st.columns([3, 1], vertical_alignment="center")
+    force = r.button("지금 불러오기", key="ap_sheet_now", icon=":material/refresh:")
+    try:
+        out = sync_sheet(force=force)
+    except SheetError as e:
+        st.error(f"구글 시트를 읽지 못했습니다: {e} — 지원자 목록은 바뀌지 않았습니다.")
+        return
+    res = out["result"]
+    l.caption(f"마지막 확인 {out['at']} · 시트 '{out['tab']}' 응답 {out['rows']}줄 · "
+              f"화면이 열려 있으면 {AUTO_EVERY_SEC}초마다 다시 확인합니다.")
+    if out["bad"]:
+        st.warning(f"확인이 필요한 응답 {len(out['bad'])}줄은 목록에 넣지 않았습니다. 지원자에게 다시 제출을 부탁하거나 "
+                   "시트에서 내용을 확인해 주세요.")
+        st.dataframe(pd.DataFrame([{"시트 줄": b.line, "내용": " / ".join(b.errors)} for b in out["bad"]]),
+                     hide_index=True, width="stretch")
+    if res["new"] or res["updated"]:
+        st.session_state["ap_flash"] = (f"구글 시트에서 새 지원자 {res['new']}명을 '대기'로 넣었습니다"
+                                        + (f"(내용이 바뀐 대기 지원자 {res['updated']}명 갱신)" if res["updated"] else "")
+                                        + ". 자격을 확인한 뒤 승인해 주세요.")
+        st.rerun()                     # 목록·숫자 카드까지 새로 그린다
+
+
 parsed, src_name = None, None
 if src == "구글 시트(폼 응답)":
-    st.caption(f"연결된 시트를 읽습니다. 시트 공유 대상: {service_email(cfg) or '서비스 계정'}")
-    if st.button("구글 시트에서 새 응답 불러오기", type="primary", disabled=not who.strip(), key="ap_sheet_btn"):
-        try:
-            header, rows, tab = read_values(cfg)
-        except SheetError as e:
-            st.error(f"불러오지 못했습니다: {e}")
-        else:
-            st.session_state["ap_sheet"] = (header, rows, tab)
-    if "ap_sheet" in st.session_state:
-        header, rows, tab = st.session_state["ap_sheet"]
-        parsed, src_name = parse_rows(header, rows, DONGS), f"구글 시트 '{tab}'"
+    st.caption(f"폼 응답이 자동으로 '확인 대기'에 들어옵니다. 승인은 자동으로 하지 않습니다. "
+               f"시트 공유 대상: {service_email(cfg) or '서비스 계정'}")
+    auto = st.toggle("자동 불러오기", value=True, key="ap_auto",
+                     help=f"켜 두면 이 화면이 열려 있는 동안 {AUTO_EVERY_SEC}초마다 시트를 확인합니다.")
+    st.fragment(_sheet_panel, run_every=AUTO_EVERY_SEC if auto else None)()
 elif src == "CSV 파일 올리기":
     up = st.file_uploader("구글 폼 응답 CSV", type=["csv"], key="ap_up")
     if up is not None:
@@ -112,7 +160,6 @@ if parsed is not None:
         if st.button(f"목록에 넣기 (새 지원자 {n_new}명)", disabled=not ok or not who.strip(), key=key,
                      type="primary" if n_new else "secondary"):
             res = store.import_applicants(ok, actor=who.strip(), source=src_name)
-            st.session_state.pop("ap_sheet", None)
             st.session_state["ap_flash"] = (f"새 지원자 {res['new']}명을 '대기'로 넣었습니다. 내용이 바뀐 대기 지원자 "
                                             f"{res['updated']}명, 같은 내용 {res['unchanged']}명, 이미 처리한 지원자 "
                                             f"{res['decided']}명은 그대로 두었습니다.")
