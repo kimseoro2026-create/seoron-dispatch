@@ -49,8 +49,10 @@ hosp_name, mobility = dict(hosp_name), dict(mobility)
 for _p in store.places():            # 요청 접수에서 새로 등록한 병원·어르신
     if _p["kind"] == "hospital":
         hosp_name[_p["item_id"]] = _p.get("name", "병원")
-    else:
+    elif _p["kind"] == "beneficiary":
         mobility[_p["item_id"]] = _p.get("mobility")
+worker_ids = list(worker_ids) + [w["worker_id"] for w in store.registered_workers()
+                                 if w["worker_id"] not in worker_ids]   # 지원자 승인으로 등록한 인력
 dates_with = store.confirmed_dates()
 c1, c2 = st.columns(2)
 date = c1.selectbox("날짜", dates, index=dates.index(dates_with[0]) if dates_with else 0)

@@ -14,6 +14,7 @@
 """
 from __future__ import annotations
 
+import datetime as dt
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -241,7 +242,8 @@ def load_day(data_dir: str | Path, service_date: str,
              worker_transit: dict | None = None,
              align_pickup: bool | None = None,
              extra_places: list[dict] | None = None,
-             flexible_break: bool | None = None) -> DayInstance:
+             flexible_break: bool | None = None,
+             extra_workers: list[dict] | None = None) -> DayInstance:
     """하루치 instance 를 만든다.
 
     travel 을 주지 않으면 그날 필요한 노드만으로 추정 행렬을 만든다.
@@ -258,6 +260,8 @@ def load_day(data_dir: str | Path, service_date: str,
                   config 동행 수단이 transit 이고 escort_travel.align_pickup 이 켜져 있을 때만. 요청 카드는 그대로.
     extra_places: 담당자가 새로 등록한 어르신 집·병원 [{node_id, lat, lon}] (저장소 places). 이동시간 행렬에 없으므로
                   그날 쓰는 구간만 좌표로 추정해 채운다(source=estimate, 행렬 추정과 같은 식).
+    extra_workers: 지원자 승인으로 등록한 인력의 기본값 [{worker_id, base_node, skills, shift_*, break_*, max_work_minutes}]
+                   (저장소 registered_workers). 출발지는 extra_places 의 좌표(동 중심 대략 위치)로 이동시간을 추정한다.
     flexible_break: 휴게를 규정 창(config simulation.break_rule, 12~14시) 안 어디든 1번으로 둔다(apply_break_window).
                     None 이면 config break_rule.flexible. False 면 예전처럼 break_start_min 고정.
     """
@@ -265,6 +269,8 @@ def load_day(data_dir: str | Path, service_date: str,
     req = pd.read_csv(d / "requests.csv", dtype={"request_id": str, "beneficiary_id": str})
     req = req[req["service_date"] == service_date]
     workers = _workers(d)
+    have = {w["worker_id"] for w in workers}
+    workers += [dict(w, skills=list(w["skills"])) for w in (extra_workers or []) if w["worker_id"] not in have]
     if worker_profiles or day_shifts:
         workers = apply_worker_settings(workers, service_date, worker_profiles or {}, day_shifts or {})
     if flexible_break is None:
@@ -486,7 +492,8 @@ def apply_worker_settings(workers: list[dict], service_date: str, profiles: dict
     """담당자가 고친 인력 설정을 그날 입력에 적용한다(PRD W04).
 
     - profiles[wid]: {skills: [{code, valid_from?, valid_to?}], shift_start_min, shift_end_min, break_start_min,
-      break_minutes, max_work_minutes, active}. 활동 중지면 그날 인력에서 뺀다.
+      break_minutes, max_work_minutes, active, weekdays?}. 활동 중지면 그날 인력에서 뺀다.
+      weekdays(0=월)가 있으면 그 요일에만 일한다(지원자 등록 인력).
       자격은 유효기간 안인 것만 쓴다(만료되면 후보 제외). 적힌 자격만 쓴다 — 동행 가능을 가사 가능으로 넓히지 않는다.
     - shifts[wid]: 그날 근무 {off} 또는 {start_min, end_min, break_start_min, break_minutes}. 휴무면 뺀다.
     - 출발지(base_node)는 바꾸지 않는다(이동시간 행렬이 그 위치로 계산되어 있다).
@@ -506,6 +513,10 @@ def apply_worker_settings(workers: list[dict], service_date: str, profiles: dict
                 if prof.get(k) is not None:
                     w[k] = int(prof[k])
         sh = shifts.get(wid)
+        # 근무 가능 요일(지원자 등록 인력, 0=월). 그날 근무를 따로 넣었으면 그것을 따른다.
+        days = (prof or {}).get("weekdays")
+        if days and dt.date.fromisoformat(service_date).weekday() not in days and not (sh and not sh.get("off")):
+            continue
         if sh is not None:
             if sh.get("off"):
                 continue

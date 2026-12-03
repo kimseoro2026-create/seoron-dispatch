@@ -49,6 +49,8 @@ def setting_label(break_start: int, break_minutes: int, shift_start: int, shift_
     계산과 같은 판단(planner.data.apply_break_window)을 쓴다: 규정 창(12~14시) 안이면 '12:00~14:00 중 60분'
     (엔진이 비는 시각을 고름), 창 밖이면 '15:00부터 60분'(고정, 개별 계약)."""
     from planner.data import apply_break_window, break_rule
+    if int(break_minutes) <= 0:
+        return "휴게 없음(반일 근무)"
     w = {"break_start_min": int(break_start), "break_minutes": int(break_minutes),
          "shift_start_min": int(shift_start), "shift_end_min": int(shift_end)}
     if break_rule()[2]:

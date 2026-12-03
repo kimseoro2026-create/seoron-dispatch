@@ -21,6 +21,7 @@ import dataclasses
 import datetime as dt
 import hashlib
 import json
+import re
 import os
 import sqlite3
 import uuid
@@ -102,6 +103,10 @@ CREATE TABLE IF NOT EXISTS places(
 CREATE TABLE IF NOT EXISTS unassigned_decisions(
   service_date TEXT NOT NULL, request_id TEXT NOT NULL, decision TEXT NOT NULL, memo TEXT NOT NULL,
   actor TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(service_date, request_id));
+CREATE TABLE IF NOT EXISTS applicants(
+  applicant_id TEXT PRIMARY KEY, phone TEXT NOT NULL UNIQUE, payload_json TEXT NOT NULL, source TEXT NOT NULL,
+  status TEXT NOT NULL, worker_id TEXT, reason TEXT NOT NULL DEFAULT '', decided_by TEXT NOT NULL DEFAULT '',
+  decided_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS audit_logs(
   id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT NOT NULL, action TEXT NOT NULL,
   entity_type TEXT NOT NULL, entity_id TEXT NOT NULL, service_date TEXT,
@@ -551,7 +556,7 @@ class Store:
     # ── 새로 등록한 장소(어르신 집·병원) ─────────────────────────────────────
     # 가상 권역 파일(beneficiaries.csv·hospitals.csv)에 없는 어르신·병원을 담당자가 더한 것.
     # location_source: 위치를 어떻게 정했는지(dong_center=동 중심 대략 위치 / hira_api=심평원 병원 좌표).
-    PLACE_KINDS = ("beneficiary", "hospital")
+    PLACE_KINDS = ("beneficiary", "hospital", "worker")
 
     def add_place(self, *, kind: str, item_id: str, node_id: str, lat: float, lon: float,
                   location_source: str, payload: dict, actor: str) -> None:
@@ -590,6 +595,124 @@ class Store:
             con.close()
         return {r["worker_id"]: {**json.loads(r["payload_json"]), "_version": r["version"],
                                  "_updated_at": r["updated_at"], "_actor": r["actor"]} for r in rows}
+
+    # ── 돌봄 인력 지원자 (2026-12-03) ─────────────────────────────────────
+    # 구글 폼 응답을 불러와 '대기'로 쌓고, 복지사가 자격을 확인해 승인하면 인력으로 등록한다.
+    # 같은 연락처는 한 사람으로 본다. 아직 대기 중이면 새 응답으로 내용을 바꾸고, 이미 처리했으면 그대로 둔다.
+    APPLICANT_STATUSES = ("대기", "승인", "보류", "반려")
+
+    def import_applicants(self, rows: list[dict], *, actor: str, source: str) -> dict:
+        """지원자 행(intake.applicants 의 data)을 넣는다 → {new, updated, unchanged, decided, new_ids}."""
+        if not actor.strip():
+            raise ValueError("처리자가 필요합니다")
+        out = {"new": 0, "updated": 0, "unchanged": 0, "decided": 0, "new_ids": []}
+        now = _now()
+        with self._tx(immediate=True) as con:
+            n = con.execute("SELECT COUNT(*) FROM applicants").fetchone()[0]
+            for r in rows:
+                old = con.execute("SELECT * FROM applicants WHERE phone=?", (r["phone"],)).fetchone()
+                if old is None:
+                    n += 1
+                    aid = f"AP{n:04d}"
+                    while con.execute("SELECT 1 FROM applicants WHERE applicant_id=?", (aid,)).fetchone():
+                        n += 1
+                        aid = f"AP{n:04d}"
+                    con.execute("INSERT INTO applicants(applicant_id, phone, payload_json, source, status, created_at,"
+                                " updated_at) VALUES (?,?,?,?,'대기',?,?)", (aid, r["phone"], _dumps(r), source, now, now))
+                    self._audit(con, actor, "applicant:import", "applicant", aid, detail={"source": source})
+                    out["new"] += 1
+                    out["new_ids"].append(aid)
+                elif old["status"] != "대기":
+                    out["decided"] += 1
+                elif json.loads(old["payload_json"]) == json.loads(_dumps(r)):
+                    out["unchanged"] += 1
+                else:
+                    con.execute("UPDATE applicants SET payload_json=?, source=?, updated_at=? WHERE applicant_id=?",
+                                (_dumps(r), source, now, old["applicant_id"]))
+                    self._audit(con, actor, "applicant:update", "applicant", old["applicant_id"],
+                                detail={"source": source})
+                    out["updated"] += 1
+        return out
+
+    def applicants(self, status: str | None = None) -> list[dict]:
+        con = self._connect()
+        try:
+            rows = con.execute("SELECT * FROM applicants" + (" WHERE status=?" if status else "")
+                               + " ORDER BY applicant_id", (status,) if status else ()).fetchall()
+        finally:
+            con.close()
+        return [{**json.loads(r["payload_json"]), "applicant_id": r["applicant_id"], "status": r["status"],
+                 "worker_id": r["worker_id"], "reason": r["reason"], "decided_by": r["decided_by"],
+                 "decided_at": r["decided_at"], "source": r["source"], "created_at": r["created_at"]} for r in rows]
+
+    def decide_applicant(self, applicant_id: str, decision: str, *, actor: str, reason: str = "",
+                         qual_checked: bool = False, approve: dict | None = None,
+                         taken_worker_ids: set[str] | frozenset = frozenset()) -> str | None:
+        """승인·보류·반려. 승인이면 인력으로 등록하고 새 인력 ID 를 돌려준다.
+
+        approve: {profile(intake.applicants.worker_profile), dong, lat, lon} — 출발 위치는 고른 동의 중심(대략 위치).
+        승인은 복지사가 자격증(또는 경력)을 직접 확인했을 때만(qual_checked). AI 는 자격을 판정하지 않는다.
+        이미 승인한 사람은 다시 바꾸지 않는다(인력 쪽에서 '활동 중'을 끄면 된다).
+        taken_worker_ids: 기본 자료(workers.csv)의 인력 ID — 새 ID 가 겹치지 않게.
+        """
+        if decision not in self.APPLICANT_STATUSES[1:]:
+            raise ValueError(f"알 수 없는 결정: {decision}")
+        if not actor.strip():
+            raise ValueError("처리자가 필요합니다")
+        if decision == "반려" and not reason.strip():
+            raise ValueError("반려 사유를 적어 주세요")
+        if decision == "승인":
+            if not qual_checked:
+                raise ValueError("자격증(또는 경력)을 직접 확인했는지 체크해 주세요")
+            if not approve:
+                raise ValueError("인력 등록 내용이 없습니다")
+            prof = approve["profile"]
+            if not prof.get("skills"):
+                raise ValueError("맡길 서비스를 하나 이상 골라 주세요")
+            if not prof.get("weekdays"):
+                raise ValueError("근무 요일을 하나 이상 골라 주세요")
+            self._check_times(prof["shift_start_min"], prof["shift_end_min"], prof["break_start_min"],
+                              prof["break_minutes"], applicant_id)
+        now = _now()
+        with self._tx(immediate=True) as con:
+            row = con.execute("SELECT * FROM applicants WHERE applicant_id=?", (applicant_id,)).fetchone()
+            if row is None:
+                raise ValueError(f"없는 지원자: {applicant_id}")
+            if row["status"] == "승인":
+                raise ValueError(f"{applicant_id}는 이미 승인해 인력 {row['worker_id']}로 등록했습니다")
+            wid = None
+            if decision == "승인":
+                used = (set(taken_worker_ids)
+                        | {r[0] for r in con.execute("SELECT worker_id FROM worker_profiles")}
+                        | {r[0] for r in con.execute("SELECT item_id FROM places WHERE kind='worker'")})
+                nums = [int(m.group(1)) for x in used if (m := re.fullmatch(r"W(\d+)", str(x)))]
+                wid = f"W{(max(nums) if nums else 0) + 1:02d}"
+                info = json.loads(row["payload_json"])
+                prof = {**approve["profile"], "name": info["name"], "applicant_id": applicant_id}
+                base = {"worker_id": wid, "base_node": f"WORKER:{wid}",
+                        "skills": [s["code"] for s in prof["skills"]],
+                        **{k: int(prof[k]) for k in ("shift_start_min", "shift_end_min", "break_start_min",
+                                                     "break_minutes", "max_work_minutes")}}
+                con.execute("INSERT INTO places(node_id, kind, item_id, lat, lon, location_source, payload_json,"
+                            " created_at, actor) VALUES (?,?,?,?,?,?,?,?,?)",
+                            (f"WORKER:{wid}", "worker", wid, float(approve["lat"]), float(approve["lon"]),
+                             "dong_center", _dumps({"name": info["name"], "dong": approve["dong"],
+                                                    "applicant_id": applicant_id, "base": base}), now, actor))
+                con.execute("INSERT INTO worker_profiles(worker_id, payload_json, version, updated_at, actor)"
+                            " VALUES (?,?,1,?,?)", (wid, _dumps(prof), now, actor))
+                self._audit(con, actor, "worker:register", "worker", wid, None, 0, 1,
+                            {"applicant_id": applicant_id, "after": prof, "dong": approve["dong"]})
+            con.execute("UPDATE applicants SET status=?, worker_id=?, reason=?, decided_by=?, decided_at=?, updated_at=?"
+                        " WHERE applicant_id=?", (decision, wid, reason.strip(), actor, now, now, applicant_id))
+            self._audit(con, actor, f"applicant:{decision}", "applicant", applicant_id,
+                        detail={"reason": reason.strip(), "worker_id": wid, "qual_checked": bool(qual_checked)})
+        return wid
+
+    def registered_workers(self) -> list[dict]:
+        """지원자 승인으로 등록한 인력 [{worker_id, name, dong, applicant_id, base(계산 입력용 기본값)}]."""
+        return [{"worker_id": p["item_id"], "name": p.get("name", ""), "dong": p.get("dong", ""),
+                 "applicant_id": p.get("applicant_id"), "base": p["base"]}
+                for p in self.places("worker") if p.get("base")]
 
     def upsert_shifts(self, rows: list[dict], *, actor: str, source: str) -> dict:
         """날짜별 근무(휴무·근무 변경)를 넣거나 바꾼다. → {new, changed, unchanged}"""
@@ -654,7 +777,8 @@ class Store:
         return {"extra_requests": self.ready_requests(service_date),
                 "exclude_ids": sorted(self.cancelled_ids(service_date)),
                 "worker_profiles": profiles, "day_shifts": shifts,
-                "extra_places": [{k: p[k] for k in ("node_id", "lat", "lon")} for p in self.places()]}
+                "extra_places": [{k: p[k] for k in ("node_id", "lat", "lon")} for p in self.places()],
+                "extra_workers": [w["base"] for w in self.registered_workers()]}
 
     def confirmed_dates(self, worker_id: str | None = None) -> list[str]:
         con = self._connect()

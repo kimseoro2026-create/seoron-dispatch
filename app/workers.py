@@ -104,8 +104,15 @@ def _show_conflicts(dates: list[str]) -> None:
         st.caption("이미 확정된 일정은 바뀐 조건에서도 규칙을 지킵니다.")
 
 
-base = _base_workers()
 profiles = store.worker_profiles()
+registered = {w["worker_id"]: w for w in store.registered_workers()}   # 지원자 리스트에서 승인해 등록한 인력
+base = _base_workers()
+if registered:
+    base = pd.concat([base, pd.DataFrame([{
+        "worker_id": wid, "role": "registered", "skills": ",".join(w["base"]["skills"]),
+        **{k: w["base"][k] for k in ("shift_start_min", "shift_end_min", "break_start_min", "break_minutes",
+                                     "max_work_minutes")}} for wid, w in registered.items()
+        if wid not in set(base["worker_id"])])], ignore_index=True)
 
 # ── 인력 목록 ────────────────────────────────────────────────────────────
 st.subheader("인력 목록")
@@ -122,7 +129,10 @@ for r in base.itertuples():
         "상태": "활동" if p.get("active", True) else "중지",
         "이동수단": ", ".join(p.get("transport_modes") or []),
         "권역": p.get("region") or "",
-        "설정": f"변경됨({profiles[r.worker_id]['_actor']})" if r.worker_id in profiles else "기본 자료",
+        "근무 요일": ", ".join("월화수목금토일"[d] for d in p["weekdays"]) if p.get("weekdays") else "매일",
+        "설정": (f"지원자 등록({registered[r.worker_id]['name']} · {registered[r.worker_id]['dong']})"
+                 if r.worker_id in registered else
+                 f"변경됨({profiles[r.worker_id]['_actor']})" if r.worker_id in profiles else "기본 자료"),
     })
 st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
 st.caption("배정 계산은 인력 모두 대중교통으로 다닌다고 보고 이동시간을 잡습니다(근무 중 어르신 댁 사이 이동, 출근 이동은 넣지 않음). "
@@ -162,7 +172,8 @@ with st.form(f"worker_form_{wid}"):
 if submitted:
     new = {"skills": new_skills, "shift_start_min": _mins(s_start), "shift_end_min": _mins(s_end),
            "break_start_min": int(b_start), "break_minutes": int(b_len), "max_work_minutes": int(max_work),
-           "active": active, "transport_modes": transport, "region": region.strip()}
+           "active": active, "transport_modes": transport, "region": region.strip(),
+           **{k: p[k] for k in ("weekdays", "name", "applicant_id") if p.get(k) is not None}}
     try:
         store.save_worker_profile(wid, new, actor=actor.strip())
     except ValueError as e:

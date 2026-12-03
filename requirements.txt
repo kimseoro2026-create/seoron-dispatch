@@ -11,3 +11,4 @@ python-dotenv==1.2.4
 pytest==9.2.0
 ortools==9.15.6755
 streamlit==1.67.0
+google-auth==2.63.2

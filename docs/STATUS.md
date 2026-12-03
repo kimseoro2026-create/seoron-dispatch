@@ -2174,3 +2174,27 @@ AI 46건→43건이 된 것은 실행할 수 없던 중복 배정 3건이 빠진
 - 테스트 test_status_filter_title_and_high_first 추가.
 - 배포 앱 확인(push 5f4c265·Reboot 뒤): 카드 '처리 결정 필요 17건 · 그중 높음 3건', 할 일 카드 '처리 결정 필요 · 높음 먼저 … 일반 요청 14건도',
   '배정 못 함 17건 (전체 요청 53건)'·높음 3건 맨 위, ③ 표 상태 '확정' — 모두 기대대로.
+
+## 2026-12-03 (계속) — 인력 → 지원자 리스트(구글 폼 응답 → 승인 → 인력 등록)
+
+- 사용자 결정: 지원 폼은 구글 폼(지원자는 구글 계정 없이 작성). 반일(09~13·13~18) 근무는 휴게 없음, 종일은 12~14시 중 1시간.
+  시연은 테스트 폼 + 가상 응답.
+- intake/applicants.py: 응답 표(구글 시트 값 또는 폼 CSV)를 질문 제목 핵심 낱말로 읽음. 연락처 정리(앞 0 잃은 값 되살림),
+  요일·시간·자격·동 매칭, 읽을 수 없는 행은 오류로(지어내지 않음). worker_profile 로 승인 때 인력 설정을 만듦.
+- adapters/google_sheet.py: 서비스 계정(읽기 전용)으로 시트 읽기. 설정은 Streamlit Secrets [google_sheet]·[gcp_service_account]
+  또는 .env GOOGLE_SHEET_ID·GOOGLE_SERVICE_ACCOUNT_FILE. 권한 없음·시트 없음은 오류로 알림(빈 표로 바꾸지 않음).
+  requirements 에 google-auth 추가. .gitignore 에 data/secrets/, *service_account*.json.
+- store: applicants 표(같은 연락처 = 한 사람, 대기 중이면 새 응답으로 갱신, 처리한 사람은 그대로), decide_applicant
+  (승인은 '자격 직접 확인' 체크가 있어야, 반려는 사유 필수, 승인 뒤 결정 변경 불가). 승인하면 places(kind=worker, 동 중심 대략 위치)
+  + worker_profiles(weekdays 포함)에 한 트랜잭션으로 등록하고 새 ID(W21…)를 줌. registered_workers, day_inputs.extra_workers.
+- planner.data.load_day(extra_workers=…): 등록 인력을 입력에 더하고, 이동시간은 기존 extra_places 추정으로 채움.
+  apply_worker_settings 가 weekdays 를 봐서 근무 요일이 아니면 그날 뺌(그날 근무를 따로 넣었으면 그것을 따름).
+  setting_label: 휴게 0분이면 "휴게 없음(반일 근무)".
+- 화면: app/applicants.py(인력 메뉴 '지원자 리스트') — 새 응답 불러오기(구글 시트 / CSV / 예시 응답) → 미리보기 → 목록에 넣기,
+  상태 숫자 카드, 목록(연락처 가림), 지원자 확인·처리(승인 양식: 자격 확인, 맡길 서비스, 출발 동, 요일, 시간).
+  인력·근무 목록·한 사람 일정 보기에 등록 인력이 함께 나옴(설정 칸 '지원자 등록(이름 · 동)', '근무 요일' 칸 추가).
+- docs/applicant_form_guide.md: 폼 질문 제목·로그인 없이 받는 설정·응답 시트·서비스 계정 키·Secrets 형식·현장 시연 순서.
+- 테스트 tests/test_applicants.py 8개(읽기·오류·중복·승인 규칙·엔진 입력·검증 위반 0건·시트 어댑터·화면 흐름).
+
+남은 일: 사용자가 구글 폼·서비스 계정 키를 만들고 Secrets 에 넣은 뒤, 실제 시트 머리글로 불러오기를 한 번 확인.
+주 15시간 미만 조건은 화면 안내만(배정 제약 아님). 미룬 일: 유연 휴게로 부족 자원 실험 다시 계산·보고서 5~6절.

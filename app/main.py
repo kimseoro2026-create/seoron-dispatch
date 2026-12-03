@@ -3,7 +3,7 @@
 Streamlit Cloud 의 Main file 은 이 파일(app/main.py)이다. 메뉴는 네 묶음이다.
   오늘 운영   오늘의 현황(status_board) · 요청 접수(request_intake: request_cards + import_data)
               · 배정·승인(day_compare) · 취소·지연 대응(events)
-  인력        인력·근무(people: workers + worker_schedule)
+  인력        인력·근무(people: workers + worker_schedule) · 지원자 리스트(applicants)
   효과·리포트 효과 요약(effect_summary) · 부족 자원·비용(shortage_report) · 실험실(lab)
   설정        데이터 연결·출처(sources)
 '가상 데이터 기반 실험' 배너는 여기서 한 번만 그린다.
@@ -47,7 +47,8 @@ menu = {
         ("day_compare.py", "배정·승인", ":material/event_available:", {}),
         ("events.py", "취소·지연 대응", ":material/sync_problem:", {}),
     ],
-    "인력": [("people.py", "인력·근무", ":material/group:", {})],
+    "인력": [("people.py", "인력·근무", ":material/group:", {}),
+             ("applicants.py", "지원자 리스트", ":material/person_add:", {})],
     "효과·리포트": [
         ("effect_summary.py", "효과 요약", ":material/insights:", {}),
         ("shortage_report.py", "부족 자원·비용", ":material/payments:", {}),

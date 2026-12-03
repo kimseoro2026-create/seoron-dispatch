@@ -1,0 +1,168 @@
+"""지원자 리스트(2026-12-03): 구글 폼 응답 읽기 → 대기 → 복지사 승인 → 인력 등록 → 배정 입력에 들어가고 검증 위반 0건."""
+from pathlib import Path
+
+import pytest
+
+from intake.applicants import (mask_phone, match_dongs, normalize_phone, parse_csv, parse_rows, parse_slot,
+                               worker_profile)
+from store import Store
+
+ROOT = Path(__file__).resolve().parent.parent
+SAMPLE = ROOT / "fixtures" / "applicants" / "sample_responses.csv"
+DONGS = [f"동탄{i}동" for i in range(1, 10)]
+
+
+def test_parse_sample_csv():
+    t = parse_csv(SAMPLE.read_bytes(), DONGS)
+    assert t.error is None and len(t.rows) == 3 and all(r.data for r in t.rows)
+    a, b, c = (r.data for r in t.rows)
+    assert a["phone"] == "010-0000-0001" and a["time_slot"] == "종일" and a["weekdays"] == [0, 1, 2, 3, 4]
+    assert a["quals"] == ["요양보호사"] and a["dongs"] == ["동탄2동"]
+    assert b["phone"] == "010-0000-0002"                  # 시트가 숫자로 읽어 잃은 앞자리 0
+    assert b["dongs"] == ["동탄5동", "동탄6동"] and b["time_slot"] == "오전" and b["weekdays"] == [0, 2, 4]
+    assert c["anywhere"] and c["dongs"] == [] and set(c["quals"]) == {"요양보호사", "생활지원사"}
+
+
+def test_row_errors_are_not_filled_in():
+    header = ["타임스탬프", "자격조건", "성함", "연락처", "활동가능지역", "근무가능요일", "근무가능 시간", "개인정보 수집 및 이용 동의"]
+    t = parse_rows(header, [["x", "", "", "123", "동탄1동", "", "아무때나", ""]], DONGS)
+    errs = " ".join(t.rows[0].errors)
+    assert t.rows[0].data is None
+    for word in ("성함", "연락처", "자격", "요일", "시간", "동의"):
+        assert word in errs
+
+
+def test_missing_column_reports_question_name():
+    t = parse_rows(["타임스탬프", "성함", "연락처"], [], DONGS)
+    assert t.error and "근무가능요일" in t.error
+
+
+def test_small_helpers():
+    assert normalize_phone("abc") is None and mask_phone("010-1234-5678") == "010-****-5678"
+    assert parse_slot("09:00~13:00, 13:00~18:00") == "종일"
+    assert match_dongs("동탄 9동 근처", DONGS) == (["동탄9동"], False)
+    half = worker_profile(skills=["household_support"], time_slot="오후", weekdays=[1, 3])
+    assert (half["shift_start_min"], half["shift_end_min"], half["break_minutes"]) == (780, 1080, 0)
+    full = worker_profile(skills=["hospital_escort"], time_slot="종일", weekdays=[0])
+    assert (full["break_start_min"], full["break_minutes"], full["max_work_minutes"]) == (720, 60, 480)
+
+
+def _imported(store):
+    rows = [r.data for r in parse_csv(SAMPLE.read_bytes(), DONGS).rows]
+    return store.import_applicants(rows, actor="김담당", source="예시")
+
+
+def test_import_dedup_by_phone_and_decisions(_temp_store):
+    s = Store(_temp_store)
+    assert _imported(s)["new"] == 3
+    again = _imported(s)
+    assert again["new"] == 0 and again["unchanged"] == 3
+    ap = s.applicants()
+    assert [a["status"] for a in ap] == ["대기"] * 3
+    with pytest.raises(ValueError):
+        s.decide_applicant(ap[0]["applicant_id"], "반려", actor="김담당")          # 반려는 사유 필요
+    with pytest.raises(ValueError):
+        s.decide_applicant(ap[0]["applicant_id"], "승인", actor="김담당",        # 자격 확인 체크 없이 승인 불가
+                           approve={"profile": worker_profile(skills=["household_support"], time_slot="종일",
+                                                              weekdays=[0]), "dong": "동탄2동", "lat": 37.2, "lon": 127.1})
+    s.decide_applicant(ap[2]["applicant_id"], "보류", actor="김담당", reason="면접 뒤 결정")
+    assert _imported(s)["decided"] == 1                     # 처리한 사람은 다시 불러와도 바꾸지 않는다
+    assert s.applicants("보류")[0]["reason"] == "면접 뒤 결정"
+
+
+def test_approve_registers_worker_used_by_engine(_temp_store):
+    data = ROOT / "data" / "processed"
+    if not (data / "requests.csv").exists():
+        pytest.skip("생성 데이터 없음")
+    import pandas as pd
+    from planner.data import load_day
+    from planner.optimize import optimize
+    from verifier import verify
+
+    s = Store(_temp_store)
+    _imported(s)
+    aid = s.applicants()[0]["applicant_id"]
+    base_ids = set(pd.read_csv(data / "workers.csv", dtype={"worker_id": str})["worker_id"])
+    ben = pd.read_csv(data / "beneficiaries.csv")
+    inside = ben[ben["dong"] == "동탄2동"]
+    prof = worker_profile(skills=["hospital_escort", "household_support"], time_slot="오전", weekdays=[3])  # 목요일
+    wid = s.decide_applicant(aid, "승인", actor="김담당", qual_checked=True, taken_worker_ids=base_ids,
+                             approve={"profile": prof, "dong": "동탄2동", "lat": float(inside["lat"].mean()),
+                                      "lon": float(inside["lon"].mean())})
+    assert wid not in base_ids and wid.startswith("W")
+    assert s.applicants("승인")[0]["worker_id"] == wid
+    with pytest.raises(ValueError):
+        s.decide_applicant(aid, "반려", actor="김담당", reason="x")             # 승인한 뒤 결정을 바꾸지 않는다
+
+    thu, fri = "2026-12-03", "2026-12-04"                       # 목·금
+    inst = load_day(data, thu, **s.day_inputs(thu))
+    new = next(w for w in inst.workers if w["worker_id"] == wid)
+    assert (new["shift_start_min"], new["shift_end_min"], new["break_minutes"]) == (540, 780, 0)
+    assert all((new["base_node"], r["home_node"]) in inst.travel for r in inst.requests)   # 대략 이동시간이 채워짐
+    assert wid not in {w["worker_id"] for w in load_day(data, fri, **s.day_inputs(fri)).workers}  # 근무 요일 아님
+
+    res = optimize(inst.as_instance(), time_limit_sec=10)
+    assert verify(inst.as_instance(), res.assignments).violations == []
+
+
+class _Resp:
+    def __init__(self, code, body):
+        self.status_code, self._b = code, body
+
+    def json(self):
+        return self._b
+
+
+class _Session:
+    def __init__(self, routes):
+        self.routes, self.urls = routes, []
+
+    def get(self, url, timeout=0):
+        self.urls.append(url)
+        for key, resp in self.routes.items():
+            if key in url:
+                return resp
+        return _Resp(404, {})
+
+
+def test_sheet_reads_first_tab_and_reports_permission():
+    from adapters.google_sheet import SheetError, read_values, settings
+    cfg = {"spreadsheet_id": "abc", "sheet": None, "credentials": {}}
+    ok = _Session({"fields=sheets": _Resp(200, {"sheets": [{"properties": {"title": "설문지 응답 시트1"}}]}),
+                   "/values/": _Resp(200, {"values": [["타임스탬프", "성함"], ["t", "가상"]]})})
+    header, rows, tab = read_values(cfg, session=ok)
+    assert tab == "설문지 응답 시트1" and header == ["타임스탬프", "성함"] and rows == [["t", "가상"]]
+    with pytest.raises(SheetError, match="공유"):
+        read_values(cfg, session=_Session({"": _Resp(403, {})}))
+    assert settings({}) is None                                   # 설정이 없으면 None(빈 표로 바꾸지 않음)
+    got = settings({"google_sheet": {"spreadsheet_id": "x"}, "gcp_service_account": {"client_email": "a@b"}})
+    assert got["spreadsheet_id"] == "x" and got["credentials"]["client_email"] == "a@b"
+
+
+def test_page_flow_example_import_approve_then_worker_list(_temp_store):
+    """화면: 예시 응답 → 목록에 넣기 → 첫 지원자 승인 → 인력·근무 목록에 '지원자 등록'으로 보인다."""
+    if not (ROOT / "data" / "processed" / "workers.csv").exists():
+        pytest.skip("생성 데이터 없음")
+    from streamlit.testing.v1 import AppTest
+    at = AppTest.from_file(str(ROOT / "app" / "applicants.py"), default_timeout=120)
+    at.run()
+    assert not at.exception, [e.message for e in at.exception]
+    at.radio(key="ap_src").set_value("예시 응답(가상)")
+    at.text_input(key="ap_actor").input("김담당").run()
+    next(b for b in at.button if b.label.startswith("목록에 넣기")).click().run()
+    assert not at.exception, [e.message for e in at.exception]
+    assert any("새 지원자 3명" in s.value for s in at.success)
+    aid = at.selectbox(key="ap_pick").value
+    at.checkbox(key=f"ap_q_{aid}").check()
+    at.selectbox(key=f"ap_dong_{aid}").set_value("동탄2동")
+    at.button(key=f"FormSubmitter:ap_form_{aid}-승인 저장").click().run()
+    assert not at.exception, [e.message for e in at.exception]
+    assert any("인력 W" in s.value for s in at.success), [s.value for s in at.success]
+    wid = Store(_temp_store).applicants("승인")[0]["worker_id"]
+
+    wk = AppTest.from_file(str(ROOT / "app" / "workers.py"), default_timeout=120)
+    wk.run()
+    assert not wk.exception, [e.message for e in wk.exception]
+    table = wk.dataframe[0].value
+    row = table[table["인력"] == wid].iloc[0]
+    assert row["설정"].startswith("지원자 등록") and row["근무"] == "09:00~18:00"   # 첫 지원자는 종일
