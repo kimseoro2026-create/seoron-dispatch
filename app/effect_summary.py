@@ -22,7 +22,7 @@ from simulator.real_summary import effect_view, latest_real_files, summarize_rea
 
 EXP = ROOT / "data" / "experiments"
 BUSY = {"0.6": "여유", "0.9": "바쁨", "1.1": "매우 바쁨"}
-BREAK = {"base": "모두 12시 (예전 자료)", "brk2": "12·13시 나눔", "flex": "12~14시 중 1시간 (지금 규칙)"}
+BREAK = {"base": "모두 12시 (예전 자료)", "brk2": "12·13시 나눔", "flex": "12~14시 중 30분 (지금 규칙)"}
 ALGO = {"request_order": "신청순", "nearest": "근거리", "optimize": "AI 최적화"}
 
 
@@ -63,6 +63,13 @@ if _old_base:
     st.warning("**아래 숫자는 예전 기준으로 계산한 것입니다.** 12월 2일에 기존 방식(신청순·근거리)도 담당자처럼 "
                "인력 일정의 빈 시간에 끼워 넣도록 고쳤습니다. 그 전에 계산한 아래 결과는 기존 방식을 실제보다 불리하게 "
                "계산해, AI와의 차이가 크게 나왔을 수 있습니다. 실험을 다시 계산하기 전까지는 참고로만 보세요.")
+elif [p for p in files.values()
+      if (_m := _re.search(r"(\d{8})-\d{6}", Path(str(p)).name)) and _m.group(1) < "20261205"]:
+    st.warning("**아래 숫자는 예전 근무 규칙으로 계산한 것입니다.** 12월 5일부터 휴게 30분, 인력 주 15시간·요일별 시간표, "
+               "어르신 월 44시간 한도를 적용했습니다. 실험을 다시 계산하기 전까지는 참고로만 보세요.")
+else:
+    st.caption("근무 규칙: 4시간 이상 근무 시 휴게 30분(12~14시 안), 인력 주 15시간 이하(오전 09~13시·오후 13~16시·종일 09~18시 중 요일별), "
+               "어르신 한 달 가사지원 32시간·병원동행 12시간 한도.")
 
 if not have:
     st.warning("실제 조건 실험 결과가 없습니다. `python -m tools.run_m2_experiments real_base_r0.9 real_brk2_r0.9` 를 실행하세요.")
@@ -79,7 +86,7 @@ rho = c1.segmented_control("인력이 얼마나 바쁜 날", [r for r in BUSY if
                            help="부하율 여유 0.6 · 바쁨 0.9 · 매우 바쁨 1.1. 인력이 쓸 수 있는 시간 중 요청이 차지하는 비율입니다.") or "0.9"
 brk_opts = [k for k in BREAK if (k, rho) in files]
 brk = c2.segmented_control("휴게 운영", brk_opts, default=brk_opts[-1], format_func=BREAK.get, key="eff_brk",
-                           help="근무 규정(휴게 12~14시 중 1시간) 안의 운영입니다. 유급시간은 같습니다. '12~14시 중 1시간'은 배정 화면과 같이 엔진이 인력마다 휴게 시각을 고릅니다.") or brk_opts[-1]
+                           help="근무 규정(휴게 12~14시 중 30분) 안의 운영입니다. 유급시간은 같습니다. '12~14시 중 30분'은 배정 화면과 같이 엔진이 인력마다 휴게 시각을 고릅니다.") or brk_opts[-1]
 
 base_df = _read(str(files[("base", rho)]))
 chosen_df = base_df if brk == "base" else _read(str(files[(brk, rho)]))

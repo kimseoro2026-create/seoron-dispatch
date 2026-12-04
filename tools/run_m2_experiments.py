@@ -38,12 +38,12 @@ JOBS = {
                                        select_escort="car", transit_share=sh)
        for sh in (0.0, 0.5, 1.0) for r in (0.6, 0.9, 1.1)},
     # 실제 조건(2026-11-22 확인): 인력 모두 대중교통, 동행 대중교통, 픽업창 대중교통 시간에 맞춤(config 기본값),
-    # 요청은 자동차 기준 ρ(위와 같은 요청). 휴게는 근무 규정(12~14시 중 1시간) 안에서
+    # 요청은 자동차 기준 ρ(위와 같은 요청). 휴게는 근무 규정(12~14시 중 30분) 안에서
     #   real_base_*  모두 12시(자료 그대로)   real_brk2_*  12·13시 두 조로 번갈아
     **{f"real_{nm}_r{r}": dict(rhos=[r], algorithms=BASE3, time_limit_sec=10, escort_mode="transit",
                                select_escort="car", transit_share=1.0, break_starts=list(bs))
        for nm, bs in (("base", ()), ("brk2", (720, 780))) for r in (0.6, 0.9, 1.1)},
-    # 유연 휴게(2026-12-03부터 화면 규칙): 휴게를 12~14시 중 1시간 안에서 엔진이 인력마다 고른다. 나머지는 real_* 와 같다.
+    # 유연 휴게(2026-12-03부터 화면 규칙): 휴게를 12~14시 중 30분 안에서 엔진이 인력마다 고른다. 나머지는 real_* 와 같다.
     **{f"real_flex_r{r}": dict(rhos=[r], algorithms=BASE3, time_limit_sec=10, escort_mode="transit",
                                select_escort="car", transit_share=1.0, flexible_break=True)
        for r in (0.6, 0.9, 1.1)},

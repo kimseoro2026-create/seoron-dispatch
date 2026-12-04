@@ -471,6 +471,55 @@ def replay(instance: dict, algorithm: str = "request_order",
     # 요청별 누적 지연(분). 시간창을 이만큼 뒤로 민다.
     shift: dict[str, int] = {}
 
+    # 처음 배정과 같은 규칙: 같은 어르신의 두 배정이 겹치면 안 되고(BENEFICIARY_OVERLAP),
+    # 어르신 월 한도를 넘으면 안 된다(QUOTA_EXCEEDED). 빈자리 채우기·지연 옮기기·다시 맞추기 모두 이 검사를 거친다.
+    from planner.quota import key as quota_key
+    from planner.work_rules import quota_minutes, request_quota_minutes
+    quota_rem = instance.get("quota_remaining")
+    quota_full = quota_minutes() if quota_rem is not None else {}
+
+    def _span(req: dict, t: int) -> tuple[int, int]:
+        end, _ = _occupancy(req, travel, int(t))
+        return int(t), int(end) if end is not None else int(t)
+
+    def clashing(new_jobs: list[dict], wid: str, eff: dict) -> set[str]:
+        """new_jobs(인력 wid 의 새 일정) 중 다른 인력이 맡은 같은 어르신 배정과 시간이 겹치는 요청."""
+        spans: dict[str, list[tuple[int, int]]] = {}
+        for a in assignments:
+            if a["worker_id"] != wid:
+                req = eff[a["request_id"]]
+                spans.setdefault(req["beneficiary_id"], []).append(_span(req, a["arrive_min"]))
+        out = set()
+        for j in new_jobs:
+            req = eff[j["request_id"]]
+            s, e = _span(req, j["arrive_min"])
+            if any(s2 < e and s < e2 for s2, e2 in spans.get(req["beneficiary_id"], ())):
+                out.add(j["request_id"])
+        return out
+
+    def quota_ok(cand: dict) -> bool:
+        """cand 를 더 배정해도 그 어르신의 이달 남은 한도 안인가. 한도 정보가 없으면 항상 통과."""
+        if quota_rem is None or cand["service_type"] not in quota_full:
+            return True
+        k = quota_key(cand["beneficiary_id"], cand["service_type"])
+        used = sum(request_quota_minutes(by_id[a["request_id"]]) for a in assignments
+                   if a["request_id"] != cand["request_id"]
+                   and quota_key(by_id[a["request_id"]]["beneficiary_id"],
+                                 by_id[a["request_id"]]["service_type"]) == k)
+        return used + request_quota_minutes(cand) <= int(quota_rem.get(k, quota_full[cand["service_type"]]))
+
+    def retime_safe(wid: str, jobs: list[dict], eff: dict) -> tuple[list[dict], list[str], list[str]]:
+        """_retime 후 같은 어르신 겹침이 생긴 일정은 밀려난 것으로 뺀다(빼고 다시 맞춤을 반복)."""
+        jobs = list(jobs)
+        dropped: list[str] = []
+        while True:
+            kept, retimed, displaced = _retime(workers[wid], jobs, wt[wid], eff)
+            bad = clashing(kept, wid, eff)
+            if not bad:
+                return kept, retimed, displaced + dropped
+            dropped += sorted(bad)
+            jobs = [j for j in jobs if j["request_id"] not in bad]
+
     def refill_slot(worker_id: str, exclude: set[str]) -> str | None:
         """미배정 후보를 빈자리에 채운다. 해방된 인력을 먼저, 안 되면 다른 인력을 시도한다.
         채웠으면 그 요청 ID를 반환한다."""
@@ -489,6 +538,8 @@ def replay(instance: dict, algorithm: str = "request_order",
         attempt_order = [worker_id] + other_wids
 
         for cand in _candidate_order(candidates, refill_strategy):
+            if not quota_ok(cand):
+                continue
             need = set(cand.get("required_skills") or [])
             for wid in attempt_order:
                 if not need.issubset(set(workers[wid].get("skills") or [])):
@@ -496,7 +547,7 @@ def replay(instance: dict, algorithm: str = "request_order",
                 trial = _attempt_insert(workers[wid],
                                         _jobs_of(wid, assignments),
                                         cand, wt[wid], eff)
-                if trial is None:
+                if trial is None or clashing(trial[0], wid, eff):
                     continue
                 kept_jobs, _more, _none = trial
                 assignments[:] = ([x for x in assignments
@@ -539,8 +590,7 @@ def replay(instance: dict, algorithm: str = "request_order",
                 already_departed = d.notice_min >= depart
 
                 eff = _eff_requests(by_id, shift)
-                kept_jobs, r_retimed, r_displaced = _retime(
-                    workers[worker_id], jobs, wt[worker_id], eff)
+                kept_jobs, r_retimed, r_displaced = retime_safe(worker_id, jobs, eff)
                 assignments[:] = ([x for x in assignments
                                    if x["worker_id"] != worker_id] + kept_jobs)
                 displaced_ids.update(r_displaced)
@@ -561,7 +611,7 @@ def replay(instance: dict, algorithm: str = "request_order",
                     trial = _attempt_insert(workers[alt_wid],
                                             _jobs_of(alt_wid, assignments),
                                             eff_move[d.request_id], wt[alt_wid], eff_move)
-                    if trial is None:
+                    if trial is None or clashing(trial[0], alt_wid, eff_move):
                         continue
                     kept_alt, _r2, _d2 = trial
                     assignments[:] = ([x for x in assignments if x["worker_id"] != alt_wid]
@@ -619,9 +669,7 @@ def replay(instance: dict, algorithm: str = "request_order",
 
             # 남은 일정을 다시 확인한다 — 앞뒤 경로가 바뀌었을 수 있다
             eff = _eff_requests(by_id, shift)
-            kept, retimed, displaced = _retime(workers[worker_id],
-                                               _jobs_of(worker_id, assignments),
-                                               wt[worker_id], eff)
+            kept, retimed, displaced = retime_safe(worker_id, _jobs_of(worker_id, assignments), eff)
             assignments = [x for x in assignments if x["worker_id"] != worker_id] + kept
             displaced_ids.update(displaced)
 

@@ -67,7 +67,7 @@ with st.expander("실험 조건과 비용 가정", expanded=False):
         f"{won(c.get('transport_krw_per_min'))}\n"
         "- 추가 인력은 기존 동행 인력의 근무시간·휴게·출발지를 그대로 복제해 다시 배정했습니다. "
         "부족한 시간을 '몇 명 부족'으로 환산하지 않습니다.\n"
-        "- 근무 규정: 휴게는 12~14시 중 1시간, 8시 출근은 아직 불가(기관 확인). '휴게 12·13시 나눔'은 이 규정 안이며 "
+        "- 근무 규정: 휴게는 4시간 이상 근무 시 12~14시 중 30분, 8시 출근은 아직 불가(기관 확인). '휴게 12·13시 나눔'은 이 규정 안이며 "
         "유급시간이 같아 추가 인건비를 0으로 계산했습니다. '규정 밖'이라고 적힌 시나리오는 예전 실험으로, 그대로 운영할 수 없습니다.")
 
 algo = st.radio("배정 방식", ["optimize", "nearest"], horizontal=True,
@@ -205,7 +205,7 @@ from simulator.report import BREAK_12_13, Scenario, custom_compare  # noqa: E402
 
 q1, q2, q3, q4 = st.columns(4)
 c_add = q1.number_input("동행 인력 추가(명)", 0, 5, 0)
-c_stag = q2.checkbox("휴게 12·13시 나눔", help="휴게 시작을 인력마다 12시·13시로 번갈아 둡니다. 규정(12~14시 중 1시간) 안, 유급시간 같음.")
+c_stag = q2.checkbox("휴게 12·13시 나눔", help="휴게 시작을 인력마다 12시·13시로 번갈아 둡니다. 규정(12~14시 중 30분) 안, 유급시간 같음.")
 c_scope = q3.selectbox("근무 연장 대상", ["없음", "동행 가능 인력", "모든 인력"])
 c_ext = q4.selectbox("근무 끝 늦추기", [0, 30, 60, 90, 120], format_func=lambda m: f"+{m}분" if m else "0분",
                      disabled=c_scope == "없음")

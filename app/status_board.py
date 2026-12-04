@@ -348,11 +348,11 @@ def _trend(path_str: str) -> pd.DataFrame:
 
 from simulator.real_summary import latest_real_files  # noqa: E402
 
-# 지금 화면 규칙(휴게 12~14시 중 1시간, 엔진이 고름) 결과를 먼저, 없으면 예전 고정 휴게(모두 12시) 결과
+# 지금 화면 규칙(휴게 12~14시 중 30분, 엔진이 고름) 결과를 먼저, 없으면 예전 고정 휴게(모두 12시) 결과
 _real = latest_real_files(ROOT / "data" / "experiments")
 _tkey = "flex" if ("flex", "0.9") in _real else "base"
 _tf = _real.get((_tkey, "0.9"))
-_tbreak = {"flex": "휴게 12~14시 중 1시간(배정 화면과 같음)", "base": "휴게 모두 12시(예전 조건)"}[_tkey]
+_tbreak = {"flex": "휴게 12~14시 중 30분(배정 화면과 같음)", "base": "휴게 모두 12시(예전 조건)"}[_tkey]
 if _tf is not None:
     import altair as alt
 

@@ -39,7 +39,7 @@ class LabConfig:
     select_escort: str | None = None      # 요청 고르기용 이동 가정. None = escort_mode 와 같음
     transit_share: float | None = None    # 대중교통으로 다니는 인력 비율(0~1). None = config 기본값(1, 대중교통)
     break_starts: list[int] = field(default_factory=list)  # 휴게 시작(분)을 인력 ID 순으로 돌아가며. 빈 목록 = 자료 그대로
-    flexible_break: bool = False          # True = 휴게 12~14시 중 1시간을 엔진이 고름(화면 규칙). break_starts 와 함께 쓰지 않는다
+    flexible_break: bool = False          # True = 휴게 12~14시 중 30분을 엔진이 고름(화면 규칙). break_starts 와 함께 쓰지 않는다
 
 
 def _is_default(cfg: LabConfig) -> bool:

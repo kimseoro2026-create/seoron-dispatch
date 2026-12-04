@@ -27,7 +27,7 @@ def summarize_real(paths: list[Path]) -> pd.DataFrame:
 
 
 RHOS = ("0.6", "0.9", "1.1")
-BREAKS = ("base", "brk2", "flex")   # 휴게 모두 12시 / 12·13시 나눔 / 12~14시 중 1시간(엔진이 고름, 지금 화면 규칙)
+BREAKS = ("base", "brk2", "flex")   # 휴게 모두 12시 / 12·13시 나눔 / 12~14시 중 30분(엔진이 고름, 지금 화면 규칙)
 
 
 def latest_real_files(exp_dir: Path) -> dict[tuple[str, str], Path]:
