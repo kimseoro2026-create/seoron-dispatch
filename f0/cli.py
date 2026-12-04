@@ -145,6 +145,16 @@ def cmd_matrix(_args) -> None:
     print(f"노드 {len(nodes)}개, 행렬 {len(long):,}칸 저장 - 출처: {note}")
 
 
+def cmd_early_appts(_args) -> None:
+    """이른 병원 예약을 대중교통으로도 근무 시작 뒤 출발하게 옮긴다(f0/early_appointments.py)."""
+    from f0.early_appointments import run
+    h, m = _region_cfg()["simulation"]["shift"]["start"].split(":")
+    changed = run(OUT, int(h) * 60 + int(m))
+    for c in changed:
+        print(f"{c['request_id']}: 예약 {c['old_appointment_min']}분 → {c['new_appointment_min']}분 (대중교통 {c['transit_min']:.0f}분)")
+    print(f"바꾼 요청 {len(changed)}건")
+
+
 def cmd_all(args) -> None:
     if args.offline:
         cmd_mock(args)
@@ -171,6 +181,7 @@ def main() -> None:
     f.set_defaults(func=cmd_fetch)
     sub.add_parser("generate").set_defaults(func=cmd_generate)
     sub.add_parser("matrix").set_defaults(func=cmd_matrix)
+    sub.add_parser("early-appts").set_defaults(func=cmd_early_appts)
     a = sub.add_parser("all")
     a.add_argument("--offline", action="store_true")
     a.add_argument("--skip-population", action="store_true")

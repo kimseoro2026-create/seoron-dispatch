@@ -44,8 +44,8 @@ def test_small_helpers():
     assert parse_slot("13:00~16:00") == "오후"
     assert match_dongs("동탄 9동 근처", DONGS) == (["동탄9동"], False)
     half = worker_profile(skills=["household_support"], time_slot="오후", weekdays=[1, 3])
-    # 근무 규정(2026-12-05): 오후 13~16시(휴게 없음), 오전·종일은 휴게 30분
-    assert (half["shift_start_min"], half["shift_end_min"], half["break_minutes"]) == (780, 960, 0)
+    # 근무 규정(2026-12-05): 오후 13~18시, 4시간 이상이라 휴게 30분(13시부터)
+    assert (half["shift_start_min"], half["shift_end_min"], half["break_minutes"]) == (780, 1080, 30)
     assert half["week_slots"] == {"1": "오후", "3": "오후"}
     morning = worker_profile(skills=["household_support"], time_slot="오전", weekdays=[0, 2, 4])
     assert (morning["break_start_min"], morning["break_minutes"]) == (720, 30)

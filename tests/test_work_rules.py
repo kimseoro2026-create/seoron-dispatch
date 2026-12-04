@@ -6,19 +6,20 @@ from planner.data import apply_break_window, apply_worker_settings
 
 
 def test_slots_and_breaks():
-    assert wr.slots() == {"오전": (540, 780), "오후": (780, 960), "종일": (540, 1080)}
+    assert wr.slots() == {"오전": (540, 780), "오후": (780, 1080), "종일": (540, 1080)}
     assert wr.required_break(540, 780) == 30      # 4시간 → 30분
     assert wr.required_break(780, 960) == 0       # 3시간 → 없음
     assert wr.required_break(540, 1080) == 30     # 종일도 30분
     assert wr.slot_shift("오전") == {"shift_start_min": 540, "shift_end_min": 780,
                                     "break_start_min": 720, "break_minutes": 30}
-    assert wr.slot_shift("오후")["break_minutes"] == 0
+    assert wr.slot_shift("오후") == {"shift_start_min": 780, "shift_end_min": 1080,
+                                    "break_start_min": 780, "break_minutes": 30}   # 5시간 → 13시부터 30분
     assert wr.slot_shift("종일")["break_start_min"] == 720
 
 
 def test_week_minutes_and_limit():
     assert wr.week_minutes({0: "종일", 2: "오전"}) == 13 * 60
-    assert wr.week_minutes({"0": "오후", "1": "오후", "2": "오후", "3": "오후", "4": "오후"}) == 15 * 60
+    assert wr.week_minutes({"0": "오후", "1": "오후", "2": "오후"}) == 15 * 60
     wr.check_week(900)                                   # 15시간 정확히는 허용
     with pytest.raises(ValueError, match="15시간"):
         wr.check_week(wr.week_minutes({0: "종일", 1: "종일"}))   # 18시간
@@ -81,7 +82,7 @@ def test_base_worker_week_slots_without_profile():
             "max_work_minutes": 480, "week_slots": {1: "오후"}}
     assert apply_worker_settings([base], "2026-12-07", {}, {}) == []
     tue = apply_worker_settings([base], "2026-12-08", {}, {})
-    assert (tue[0]["shift_start_min"], tue[0]["shift_end_min"], tue[0]["break_minutes"]) == (780, 960, 0)
+    assert (tue[0]["shift_start_min"], tue[0]["shift_end_min"], tue[0]["break_minutes"]) == (780, 1080, 30)
 
 
 def test_quota_remaining():

@@ -31,7 +31,7 @@ COLUMN_KO = {"submitted_at": "타임스탬프", "notice": "모집공고 확인",
              "consent": "개인정보 수집 및 이용 동의"}
 
 WEEKDAY_KO = "월화수목금토일"
-# 근무 가능 시간 → (근무 시작 분, 끝 분). 근무 규정(2026-12-05): 오전 09~13, 오후 13~16, 종일 09~18.
+# 근무 가능 시간 → (근무 시작 분, 끝 분). 근무 규정(2026-12-05): 오전 09~13, 오후 13~18, 종일 09~18.
 # 4시간 이상(오전·종일)은 휴게 30분, 오후(3시간)는 휴게 없음. 값은 planner.work_rules(config work_rules)에서 온다.
 from planner.work_rules import slot_label as _slot_label, slots as _slots  # noqa: E402
 
