@@ -85,7 +85,8 @@ def test_at05_expired_skill_gives_no_skill_reason(tmp_path):
     for w in base.workers:
         if "hospital_escort" in w["skills"]:
             s.save_worker_profile(w["worker_id"], _profile(skills=[{"code": "hospital_escort", "valid_to": "2026-11-01"},
-                                                                   {"code": "household_support", "valid_to": None}]),
+                                                                   {"code": "household_support", "valid_to": None}],
+                                                           week_slots={"1": "종일"}),     # 11/3 화요일
                                   actor="A")
     inst = load_day(DATA, date, **s.day_inputs(date)).as_instance()
     escort_ids = {r["request_id"] for r in inst["requests"] if r["service_type"] == "hospital_escort"}

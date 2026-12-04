@@ -62,7 +62,8 @@ def test_engine_skips_worker_with_expired_skill(tmp_path):
     escort_workers = [w["worker_id"] for w in base.workers if "hospital_escort" in w["skills"]]
     for wid in escort_workers:
         s.save_worker_profile(wid, _profile(skills=[{"code": "hospital_escort", "valid_to": "2026-11-01"},
-                                                    {"code": "household_support", "valid_to": None}]), actor="A")
+                                                    {"code": "household_support", "valid_to": None}],
+                                            week_slots={"1": "종일"}), actor="A")      # 11/3 화요일 근무
     inst = load_day(DATA, date, **s.day_inputs(date))
     r = request_order(inst.as_instance())
     by_id = {q["request_id"]: q for q in inst.requests}
@@ -72,13 +73,13 @@ def test_engine_skips_worker_with_expired_skill(tmp_path):
 # ── 저장소 ────────────────────────────────────────────────────────────────
 def test_profile_and_shifts_are_saved_and_audited(tmp_path):
     s = Store(tmp_path / "s.db")
-    s.save_worker_profile("W01", _profile(shift_end_min=1020), actor="담당자")
+    s.save_worker_profile("W01", _profile(shift_end_min=1020, weekdays=[0]), actor="담당자")
     assert Store(tmp_path / "s.db").worker_profiles()["W01"]["shift_end_min"] == 1020
     sm = s.upsert_shifts([{"worker_id": "W01", "service_date": "2026-11-21", "off": True}], actor="A", source="수동")
     assert sm == {"new": 1, "changed": 0, "unchanged": 0}
     sm = s.upsert_shifts([{"worker_id": "W01", "service_date": "2026-11-21", "off": True},
                           {"worker_id": "W02", "service_date": "2026-11-21", "off": False, "start_min": 600,
-                           "end_min": 900, "break_start_min": 720, "break_minutes": 60}], actor="A", source="CSV")
+                           "end_min": 900, "break_start_min": 720, "break_minutes": 30}], actor="A", source="CSV")
     assert sm == {"new": 1, "changed": 0, "unchanged": 1}
     assert s.day_shifts("2026-11-21")["W01"]["off"] is True
     s.delete_shift("W01", "2026-11-21", actor="A")

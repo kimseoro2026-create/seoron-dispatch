@@ -35,11 +35,19 @@ class DayInstance:
     requests: list[dict]
     travel: dict[tuple[str, str], float]
     worker_travel: dict | None = None      # {수단: {(from, to): 분}} — 대중교통 인력의 이동(planner.travel_modes)
+    quota_remaining: dict | None = None    # {"대상자|서비스": 이달 남은 분} — 어르신 월 한도(planner.quota)
+    quota_minutes: dict | None = None      # {서비스: 월 한도 분}
+    work_rules: dict | None = None         # {break_after_minutes, break_minutes} — 검증기 C10
 
     def as_instance(self) -> dict:
         inst = {"workers": self.workers, "requests": self.requests, "travel": self.travel}
         if self.worker_travel:
             inst["worker_travel"] = self.worker_travel
+        if self.quota_remaining is not None:
+            inst["quota_remaining"] = self.quota_remaining
+            inst["quota_minutes"] = self.quota_minutes or {}
+        if self.work_rules:
+            inst["work_rules"] = self.work_rules
         return inst
 
 
@@ -243,7 +251,8 @@ def load_day(data_dir: str | Path, service_date: str,
              align_pickup: bool | None = None,
              extra_places: list[dict] | None = None,
              flexible_break: bool | None = None,
-             extra_workers: list[dict] | None = None) -> DayInstance:
+             extra_workers: list[dict] | None = None,
+             quota_used: dict | None = None) -> DayInstance:
     """하루치 instance 를 만든다.
 
     travel 을 주지 않으면 그날 필요한 노드만으로 추정 행렬을 만든다.
@@ -264,6 +273,8 @@ def load_day(data_dir: str | Path, service_date: str,
                    (저장소 registered_workers). 출발지는 extra_places 의 좌표(동 중심 대략 위치)로 이동시간을 추정한다.
     flexible_break: 휴게를 규정 창(config simulation.break_rule, 12~14시) 안 어디든 1번으로 둔다(apply_break_window).
                     None 이면 config break_rule.flexible. False 면 예전처럼 break_start_min 고정.
+    quota_used: 그달 다른 날 이미 확정한 어르신 지원 시간 {"대상자|서비스": 분}(저장소 month_quota_used).
+                없으면 0으로 보고 한도 전체에서 시작한다. 그날 요청의 대상자마다 남은 시간을 instance 에 넣는다.
     """
     d = Path(data_dir)
     req = pd.read_csv(d / "requests.csv", dtype={"request_id": str, "beneficiary_id": str})
@@ -271,7 +282,7 @@ def load_day(data_dir: str | Path, service_date: str,
     workers = _workers(d)
     have = {w["worker_id"] for w in workers}
     workers += [dict(w, skills=list(w["skills"])) for w in (extra_workers or []) if w["worker_id"] not in have]
-    if worker_profiles or day_shifts:
+    if worker_profiles or day_shifts or any(w.get("week_slots") for w in workers):
         workers = apply_worker_settings(workers, service_date, worker_profiles or {}, day_shifts or {})
     if flexible_break is None:
         flexible_break = break_rule()[2]
@@ -318,8 +329,17 @@ def load_day(data_dir: str | Path, service_date: str,
                 d, worker_transit, travel, {w["base_node"] for w in workers} | {r["home_node"] for r in requests},
                 extra_places)
         worker_travel = {"transit": worker_transit}
+    from planner import work_rules as wr
+    from planner.quota import key as quota_key
+    full = wr.quota_minutes()
+    used = quota_used or {}
+    remaining = {quota_key(r["beneficiary_id"], r["service_type"]):
+                 max(0, full[r["service_type"]] - int(used.get(quota_key(r["beneficiary_id"], r["service_type"]), 0)))
+                 for r in requests if r["service_type"] in full}
     return DayInstance(service_date=service_date, workers=workers, requests=requests, travel=travel,
-                       worker_travel=worker_travel)
+                       worker_travel=worker_travel, quota_remaining=remaining, quota_minutes=full,
+                       work_rules={"break_after_minutes": wr.break_after_minutes(),
+                                   "break_minutes": wr.rule_break_minutes()})
 
 
 # ── 인력별 이동수단 (docs/travel_modes_plan.md 3-2, 5단계) ───────────────────
@@ -471,18 +491,20 @@ def break_rule() -> tuple[int, int, bool]:
 
 
 def apply_break_window(workers: list[dict], window: tuple[int, int] | None = None) -> list[dict]:
-    """휴게를 규정 창 안 어디든 1번으로 바꾼 인력 목록(2026-12-03, 근무 규정: 12~14시 중 1시간).
+    """휴게를 규정 창 안 어디든 1번으로 바꾼 인력 목록(2026-12-03, 2026-12-05 휴게 30분).
 
-    break_start_min = 창 시작, break_latest_min = 창 끝 − 휴게 길이. 실제 휴게 시각은 엔진이 일정에 맞춰 고르고
-    검증기가 창 안 빈 시간을 다시 찾는다. 원래 휴게가 창 밖이거나(개별 계약) 창이 휴게보다 짧으면 고정 그대로 둔다.
+    창은 근무시간과 겹치는 부분만 쓴다(오전 09~13시 근무 → 12:00~13:00). break_start_min = 겹침 시작,
+    break_latest_min = 겹침 끝 − 휴게 길이. 실제 휴게 시각은 엔진이 일정에 맞춰 고르고 검증기가 창 안 빈 시간을
+    다시 찾는다. 원래 휴게가 겹침 밖이거나(개별 계약) 겹침이 휴게보다 짧으면 고정 그대로 둔다.
     """
-    lo, hi = window or break_rule()[:2]
+    lo0, hi0 = window or break_rule()[:2]
     out = []
     for w in workers:
         w = dict(w)
         dur = int(w.get("break_minutes") or 0)
         b = int(w["break_start_min"])
-        if dur > 0 and lo <= b and b + dur <= hi and lo + dur <= hi                 and lo >= int(w["shift_start_min"]) and hi <= int(w["shift_end_min"]):
+        lo, hi = max(lo0, int(w["shift_start_min"])), min(hi0, int(w["shift_end_min"]))
+        if dur > 0 and lo <= b and b + dur <= hi and lo + dur <= hi:
             w["break_start_min"], w["break_latest_min"] = lo, hi - dur
         out.append(w)
     return out
@@ -495,6 +517,8 @@ def apply_worker_settings(workers: list[dict], service_date: str, profiles: dict
       break_minutes, max_work_minutes, active, weekdays?}. 활동 중지면 그날 인력에서 뺀다.
       weekdays(0=월)가 있으면 그 요일에만 일한다(지원자 등록 인력).
       자격은 유효기간 안인 것만 쓴다(만료되면 후보 제외). 적힌 자격만 쓴다 — 동행 가능을 가사 가능으로 넓히지 않는다.
+    - week_slots(설정 또는 기본 자료): {요일: 시간표(오전·오후·종일)} 이면 그 요일에만, 그 시간표대로 일한다
+      (2026-12-05 근무 규정, planner.work_rules). 설정에 week_slots 가 있으면 기본 자료보다 먼저다.
     - shifts[wid]: 그날 근무 {off} 또는 {start_min, end_min, break_start_min, break_minutes}. 휴무면 뺀다.
     - 출발지(base_node)는 바꾸지 않는다(이동시간 행렬이 그 위치로 계산되어 있다).
     """
@@ -513,9 +537,19 @@ def apply_worker_settings(workers: list[dict], service_date: str, profiles: dict
                 if prof.get(k) is not None:
                     w[k] = int(prof[k])
         sh = shifts.get(wid)
-        # 근무 가능 요일(지원자 등록 인력, 0=월). 그날 근무를 따로 넣었으면 그것을 따른다.
+        weekday = dt.date.fromisoformat(service_date).weekday()
+        has_day_shift = bool(sh and not sh.get("off"))
+        week = (prof or {}).get("week_slots") or (None if prof and prof.get("weekdays") else w.get("week_slots"))
+        if week:
+            from planner.work_rules import normalize_week, slot_shift
+            today = normalize_week(week).get(weekday)
+            if today is None and not has_day_shift:
+                continue
+            if today is not None:
+                w.update(slot_shift(today))
+        # 근무 가능 요일(예전 지원자 등록 인력, 0=월). 그날 근무를 따로 넣었으면 그것을 따른다.
         days = (prof or {}).get("weekdays")
-        if days and dt.date.fromisoformat(service_date).weekday() not in days and not (sh and not sh.get("off")):
+        if not week and days and weekday not in days and not has_day_shift:
             continue
         if sh is not None:
             if sh.get("off"):
@@ -541,6 +575,10 @@ def _workers(data_dir: Path) -> list[dict]:
             "break_minutes": int(r.break_minutes),
             "max_work_minutes": int(r.max_work_minutes),
         })
+        week = getattr(r, "week_slots", None)
+        if week is not None and not pd.isna(week) and str(week).strip():
+            from planner.work_rules import parse_week_slots
+            out[-1]["week_slots"] = parse_week_slots(str(week))
     return out
 
 

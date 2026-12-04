@@ -55,6 +55,8 @@ def convert_shift_rows(rows: list[tuple[int, dict]], data_dir: str | Path) -> li
             continue
         start, end = _t(st_s), _t(en_s)
         bs, be = _t(r.get("break_start", "")), _t(r.get("break_end", ""))
+        if not r.get("break_start", "") and not r.get("break_end", "") and start is not None:
+            bs = be = start                     # 휴게 칸을 비우면 휴게 없음(4시간 미만 근무만 허용, 아래에서 검사)
         if start is None or end is None:
             errs.append("근무 시작·끝: 13:10 형식이어야 합니다(둘 다 비우면 휴무)")
         elif start >= end:
@@ -63,6 +65,12 @@ def convert_shift_rows(rows: list[tuple[int, dict]], data_dir: str | Path) -> li
             errs.append("휴게 시작·끝: 13:10 형식이고 끝이 시작보다 늦어야 합니다")
         elif start is not None and end is not None and not (start <= bs and be <= end):
             errs.append("휴게가 근무시간 안에 있어야 합니다")
+        elif start is not None and end is not None and start < end:
+            from planner.work_rules import check_shift
+            try:
+                check_shift(start, end, be - bs, "근무")      # 4시간 이상이면 휴게 30분(2026-12-05)
+            except ValueError as e:
+                errs.append(str(e))
         if errs:
             out.append(ShiftRow(line, None, errs))
             continue

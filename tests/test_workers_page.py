@@ -39,7 +39,7 @@ def test_workers_page_flow(_temp_store):
     next(b for b in at.selectbox if b.key == "shift_date").set_value(DATE).run()
     next(b for b in at.selectbox if b.key == "shift_worker").set_value(busy).run()
     # 폼 안의 값은 '저장'을 누를 때 함께 넘어간다(따로 run 하지 않음)
-    next(c for c in at.checkbox if c.label == "이날 휴무").check()
+    next(b for b in at.selectbox if b.label == "이날 근무").set_value("휴무")
     next(t for t in at.text_input if t.key == "shift_actor").input("테스트")
     _btn(at, "이날 근무 저장").click().run()
     assert not at.exception, [e.message for e in at.exception]
@@ -53,4 +53,4 @@ def test_workers_page_flow(_temp_store):
     _btn(at, "정상 행 가져오기").click().run()
     assert not at.exception, [e.message for e in at.exception]
     assert any("오류 1행" in m.value for m in at.success)
-    assert set(Store(_temp_store).day_shifts("2026-11-24")) == {"W01", "W05", "W12", "W14"}
+    assert set(Store(_temp_store).day_shifts("2026-11-24")) == {"W01", "W05", "W06", "W11"}

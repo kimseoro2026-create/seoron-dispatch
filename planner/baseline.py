@@ -281,6 +281,16 @@ def both_orders_are_ok(instance: dict, result: BaselineResult) -> bool:
     return verify(instance, result.assignments).ok
 
 
+def _quota_item(b: dict) -> "Unassigned":
+    return Unassigned(b["request_id"], b["reason"], b["certainty"], b["detail"], b.get("cause", ""))
+
+
+def _with_quota(fn):
+    from planner.quota import with_quota
+    return with_quota(_quota_item)(fn)
+
+
+@_with_quota
 def request_order(instance: dict, insert: bool = True) -> BaselineResult:
     """신청순: 접수시각 순서, 가장 빨리 시작할 수 있는 인력, 동률은 인력 ID 순.
 
@@ -301,6 +311,7 @@ def request_order(instance: dict, insert: bool = True) -> BaselineResult:
     return explain(res, instance, _travel_map(instance["travel"]))
 
 
+@_with_quota
 def nearest(instance: dict, insert: bool = True) -> BaselineResult:
     """근거리: 우선순위·마감 순서, 추가 이동이 가장 적은 인력, 동률은 도착·ID 순. insert 는 request_order 와 같다."""
     if insert:

@@ -236,17 +236,26 @@ with st.form(f"ap_form_{aid}"):
         dong = f2.selectbox("출발 위치(동)", DONGS, index=DONGS.index(default_dong) if default_dong in DONGS else None,
                             placeholder="동을 고르세요", key=f"ap_dong_{aid}",
                             help="주소 대신 동의 중심으로 대략 잡습니다. 이동시간도 그만큼 대략값입니다.")
-        f3, f4 = st.columns(2)
-        days = f3.multiselect("근무 요일", list(range(5)), default=[d for d in a["weekdays"] if d < 5],
-                              format_func=lambda d: WEEKDAY_KO[d], key=f"ap_days_{aid}")
-        slot = f4.selectbox("근무 시간", list(SLOT_KO), index=list(SLOT_KO).index(a["time_slot"]),
-                            format_func=SLOT_KO.get, key=f"ap_slot_{aid}")
-        st.caption("반일(오전·오후) 근무는 휴게 없이, 종일 근무는 근무 규정대로 12~14시 중 1시간 휴게로 계산합니다. "
-                   "공고의 '주 15시간 미만'은 아직 배정 계산이 따로 막지 않습니다. 근무 요일을 정할 때 함께 봐 주세요.")
+        from planner import work_rules as wr
+        st.markdown((f"**요일별 근무** — 지원서: {_days(a['weekdays'])} · {SLOT_KO.get(a['time_slot'], a['time_slot'])}. "
+                     f"주 {wr.weekly_max_minutes() // 60}시간(휴게 포함)을 넘으면 승인되지 않으니 면접에서 정한 대로 골라 주세요.")
+                    .replace("~", r"\~"))
+        day_cols = st.columns(5)
+        week = {}
+        for d in range(5):
+            opts = ["쉼", *wr.SLOT_ORDER]
+            dflt = a["time_slot"] if d in a["weekdays"] and a["time_slot"] in opts else "쉼"
+            v = day_cols[d].selectbox(WEEKDAY_KO[d], opts, index=opts.index(dflt), key=f"ap_wk_{aid}_{d}")
+            if v != "쉼":
+                week[d] = v
+        days, slot = sorted(week), a["time_slot"]
+        st.caption(f"지원서대로면 주 {wr.week_minutes({d: a['time_slot'] for d in a['weekdays'] if d < 5}) // 60}시간입니다. "
+                   f"{wr.break_after_minutes() // 60}시간 이상 근무하는 날(오전·종일)은 휴게 {wr.rule_break_minutes()}분을 "
+                   "자동으로 넣고, 오후(3시간)는 휴게가 없습니다.")
         if not a.get("dongs") and not a.get("anywhere"):
             st.caption(f"지원서의 활동 지역('{_area(a)}')이 권역의 동과 맞지 않습니다. 출발 위치를 직접 골라 주세요.")
     else:
-        qual_ok, skills, dong, days, slot = False, [], None, [], a["time_slot"]
+        qual_ok, skills, dong, days, slot, week = False, [], None, [], a["time_slot"], {}
     reason = st.text_input("사유" + (" (반려는 꼭 적어 주세요)" if decision == "반려" else " (선택)"), key=f"ap_rs_{aid}")
     submitted = st.form_submit_button(f"{decision} 저장", type="primary")
 if submitted:
@@ -257,7 +266,9 @@ if submitted:
             if not dong:
                 raise ValueError("출발 위치(동)를 골라 주세요")
             inside = ben[ben["dong"] == dong]
-            approve = {"profile": worker_profile(skills=skills, time_slot=slot, weekdays=days), "dong": dong,
+            if not week:
+                raise ValueError("근무 요일을 하나 이상 골라 주세요")
+            approve = {"profile": worker_profile(skills=skills, week_slots=week), "dong": dong,
                        "lat": float(inside["lat"].mean()), "lon": float(inside["lon"].mean())}
         wid = store.decide_applicant(aid, decision, actor=who.strip(), reason=reason, qual_checked=qual_ok,
                                      approve=approve, taken_worker_ids=_base_ids())

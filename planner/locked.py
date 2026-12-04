@@ -54,6 +54,12 @@ def _travel_sum(worker: dict, jobs: list[dict], by_id: dict, travel: dict) -> fl
 
 
 def plan_with_locks(instance: dict, locked: list[dict], strategy: str) -> BaselineResult:
+    from planner.baseline import _quota_item
+    from planner.quota import with_quota
+    return with_quota(_quota_item)(_plan_with_locks)(instance, locked, strategy)
+
+
+def _plan_with_locks(instance: dict, locked: list[dict], strategy: str) -> BaselineResult:
     """strategy: 'request_order' 또는 'nearest'. 확정이 없으면 기준선 함수(끼워 넣기)와 같다."""
     return insert_plan(instance, locked, strategy)
 

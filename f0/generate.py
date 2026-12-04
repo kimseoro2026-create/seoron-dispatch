@@ -72,6 +72,31 @@ def _workers(sim, boundaries, rng) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+# 가상 인력의 주간 근무 유형(2026-12-05 근무 규정: 휴게 포함 주 15시간 이하, 요일마다 오전·오후·종일 중 하나).
+# (종일 일수, 오전 일수, 오후 일수). 실제 인력 근무 분포를 모르므로 가정이다 — 실측이 생기면 바꾼다.
+WEEK_PATTERNS = [(1, 1, 0), (1, 0, 2), (0, 3, 1), (0, 0, 5), (0, 3, 0)]
+
+
+def week_slots_for(worker_ids: list[str], seed: int) -> dict[str, str]:
+    """인력마다 주간 근무(workers.csv 의 week_slots 형식 '0:종일|2:오전')를 정한다.
+
+    요청 생성과 같은 난수원을 쓰지 않는다(seed 와 인력 ID 로 따로) — 근무 유형을 바꿔도 요청이 그대로다.
+    유형은 인력 순서대로 돌아가며 고르고, 요일은 인력마다 섞는다."""
+    from planner.work_rules import check_week, format_week_slots, week_minutes
+    out = {}
+    for i, wid in enumerate(worker_ids):
+        full, am, pm = WEEK_PATTERNS[i % len(WEEK_PATTERNS)]
+        digest = hashlib.blake2b(f"{seed}:week:{wid}".encode("utf-8"), digest_size=8).digest()
+        days = list(np.random.default_rng(int.from_bytes(digest, "big")).permutation(5))
+        week = {}
+        for name, n in (("종일", full), ("오전", am), ("오후", pm)):
+            for _ in range(n):
+                week[int(days.pop(0))] = name
+        check_week(week_minutes(week), wid)
+        out[wid] = format_week_slots(week)
+    return out
+
+
 def _assign_primary_worker(beneficiaries: pd.DataFrame, workers: pd.DataFrame) -> pd.Series:
     """담당 연속성용 주 담당자: 가장 가까운 가사 인력, 1인당 상한을 두어 고르게."""
     hc = workers[workers["skills"].str.contains(HOMECARE)]
@@ -199,6 +224,8 @@ def generate_world(sim: dict, hospitals: pd.DataFrame, population: pd.DataFrame,
     rng = np.random.default_rng(seed)
     beneficiaries = _beneficiaries(sim, boundaries, population, rng)
     workers = _workers(sim, boundaries, rng)
+    weeks = week_slots_for(list(workers["worker_id"]), seed)
+    workers["week_slots"] = workers["worker_id"].map(weeks)
     beneficiaries["primary_worker_id"] = _assign_primary_worker(beneficiaries, workers)
     requests = _requests(sim, beneficiaries, hospitals.reset_index(drop=True), rng, seed=seed)
     return World(beneficiaries=beneficiaries, workers=workers,

@@ -338,6 +338,7 @@ REASON_KO = {
     "NO_SKILL_MATCH": "자격 맞는 인력 없음", "ROUTE_UNKNOWN": "이동경로 확인 불가",
     "SOLVER_UNRESOLVED": "계산 중 배정 못 함", "MISSING_REQUIRED": "필수 정보 부족",
     "BENEFICIARY_BUSY": "같은 어르신의 다른 일정과 시간이 겹침",
+    "QUOTA_EXCEEDED": "이달 지원 시간(가사 32시간·동행 12시간)을 다 씀",
 }
 CERT_KO = {"verified": "확인됨", "diagnostic": "추정", "unknown": "미상"}
 
@@ -506,7 +507,7 @@ def _segments(worker_id: str, w: dict, timelines: list[dict]) -> list[tuple[int,
     (중복을 먼저 지우고 칠해야 한다). 우선순위: 서비스 > 이동 > 휴게 > 빈 시간.
     """
     shift_s, shift_e = int(w["shift_start_min"]), int(w["shift_end_min"])
-    # 휴게는 12~14시 중 1시간(2026-12-03). 이 인력 일정에서 창 안 가장 이른 빈 1시간을 휴게로 칠한다(검증기와 같은 규칙).
+    # 휴게는 휴게창(12~14시)과 근무가 겹치는 시간 중 30분(2026-12-05). 창 안 가장 이른 빈 시간을 휴게로 칠한다(검증기와 같은 규칙).
     from planner.breaks import slot as break_slot
     mine = [t for t in timelines if t.get("worker_id") == worker_id]
     brk_s = break_slot([(int(t["arrive_min"]) - int(t["travel_min"]), int(t["end_min"])) for t in mine], w)

@@ -40,14 +40,17 @@ class Scenario:
 
 
 def set_escort_break(instance: dict, start: int) -> dict:
-    """동행 가능 인력의 휴게 시작만 start(분)로 바꾼 새 instance. 휴게 길이는 그대로. 근무시간 밖이면 오류."""
+    """동행 가능 인력의 휴게 시작만 start(분)로 바꾼 새 instance. 휴게 길이는 그대로.
+
+    휴게가 없거나(오후 3시간 근무) start 가 그 인력의 근무(오전 09~13시 등) 밖이면 그 인력은 그대로 둔다(2026-12-05)."""
     workers = []
     for w in instance["workers"]:
         w = dict(w)
         if "hospital_escort" in (w.get("skills") or []):
             lo, hi = int(w["shift_start_min"]), int(w["shift_end_min"]) - int(w.get("break_minutes") or 0)
-            if not lo <= int(start) <= hi:
-                raise ValueError(f"{w['worker_id']} 휴게 시작 {start}분이 근무시간 밖입니다")
+            if int(w.get("break_minutes") or 0) <= 0 or not lo <= int(start) <= hi:
+                workers.append(w)
+                continue
             w["break_start_min"] = int(start)
             w.pop("break_latest_min", None)     # 시각을 정했으니 고정 휴게
         workers.append(w)
@@ -93,8 +96,26 @@ def extend_shifts(instance: dict, minutes: int, scope: str = "escort") -> dict:
             w["shift_end_min"] = new_end
             if w.get("max_work_minutes"):
                 w["max_work_minutes"] = int(w["max_work_minutes"]) + added
+            w = ensure_rule_break(w)
         workers.append(w)
     return dict(instance, workers=workers)
+
+
+def ensure_rule_break(w: dict) -> dict:
+    """근무가 늘어 4시간 이상이 되었는데 휴게가 규정(30분)보다 짧으면 규정 휴게를 넣는다(2026-12-05 근무 규정)."""
+    from planner.work_rules import break_window, default_break_start, required_break
+    s, e = int(w["shift_start_min"]), int(w["shift_end_min"])
+    need = required_break(s, e)
+    if int(w.get("break_minutes") or 0) >= need:
+        return w
+    w = dict(w, break_minutes=need, break_start_min=default_break_start(s, e, need))
+    lo, hi = break_window()
+    lo, hi = max(lo, s), min(hi, e)
+    if hi - lo >= need and w["break_start_min"] == lo:
+        w["break_latest_min"] = hi - need
+    else:
+        w.pop("break_latest_min", None)
+    return w
 
 
 BREAK_12_13 = (720, 780)          # 12시·13시 — 규정(12~14시 중 1시간) 안

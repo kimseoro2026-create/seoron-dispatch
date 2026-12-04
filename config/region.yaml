@@ -40,10 +40,12 @@ simulation:
   workers:
     hospital_escort: 8          # 동행 가능(가사도 가능)
     household_support: 12       # 가사 전담
-  shift: {start: "09:00", end: "18:00", break_start: "12:00", break_minutes: 60, max_work_minutes: 480}
+  # 2026-12-05 근무 규정 변경: 휴게 30분(4시간 이상 근무 시). 가상 인력의 요일별 근무는 work_rules 시간표에서 고른다.
+  shift: {start: "09:00", end: "18:00", break_start: "12:00", break_minutes: 30, max_work_minutes: 480}
   # 근무 규정(2026-11-22 사용자 확인): 휴게는 12~14시 중 1시간. 병원 대기 중 쉬는 것은 진료 시간이 일정치 않아
   # 휴게로 정해 둘 수 없다. 8시 출근은 아직 불가. 실험 시나리오의 휴게 시각은 이 창 안에서만 고른다.
   # flexible: true 면 엔진이 인력마다 창 안 휴게 시각을 고른다(2026-12-03, 화면 기본). 실험 도구는 비교를 위해 따로 정한다.
+  # 휴게창은 근무시간과 겹치는 부분만 쓴다(오전 09~13시 근무 → 12:00~13:00 중 30분).
   break_rule: {window_start: "12:00", window_end: "14:00", flexible: true}
   requests_per_day_mean: 60
   service_mix: {hospital_escort: 0.4, household_support: 0.6}
@@ -61,6 +63,26 @@ simulation:
   hospital_class_weights: {"상급종합": 3.0, "종합병원": 3.0, "병원": 2.0, "요양병원": 1.0, "의원": 0.5}
   hospital_distance_decay_km: 5.0
   hourly_cost_krw: 13000        # 서울시 동행매니저 시급 기준(가정)
+
+# 근무 규정(2026-12-05 사용자 확정). planner/work_rules.py 가 읽는다.
+work_rules:
+  # 기본 근무 시간표: 인력은 요일마다 이 중 하나를 고르거나 쉰다.
+  shift_slots:
+    오전: ["09:00", "13:00"]
+    오후: ["13:00", "16:00"]
+    종일: ["09:00", "18:00"]
+  break_after_minutes: 240      # 근무가 이 분 이상이면 휴게를 준다(4시간 이상)
+  break_minutes: 30             # 휴게 길이
+  weekly_max_minutes: 900       # 주 근무 한도(휴게 포함 15시간 이하). 월~일 한 주 기준
+
+# 어르신 월 지원 한도(2026-12-05 사용자 확정): 한 달에 가사지원 32시간, 병원동행 12시간.
+# 그달에 이미 배정한 시간을 빼고 남은 시간보다 큰 요청은 배정하지 않는다(사유: 월 지원 시간 부족).
+# 병원동행은 요청의 서비스 시간(집→병원 이동 + 병원 체류 + 귀가 이동)을 센다(가정, 기관 기준 확인 필요).
+beneficiary_quota:
+  period: month
+  minutes:
+    household_support: 1920
+    hospital_escort: 720
 
 # 확인된 요청 카드 → 배정 요청 변환 가정(intake/to_request.py).
 card_intake:

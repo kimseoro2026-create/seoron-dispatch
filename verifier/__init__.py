@@ -16,6 +16,10 @@
   C8 같은 어르신의 방문 시간 겹침 없음(2026-12-02 추가). 병원동행은 픽업~귀가, 가사지원은 서비스 시간 동안
      어르신이 그 일에 묶인다. 한 사람이 같은 시간에 두 곳에 있을 수 없고, 같은 집에 두 인력이 동시에 가는 배정도
      실행할 수 없다.
+  C9 어르신 월 지원 한도(2026-12-05 추가). instance 에 quota_remaining({"대상자|서비스": 남은 분})과
+     quota_minutes({서비스: 월 한도 분})가 있으면, 배정된 요청의 서비스 시간 합이 남은 시간 이하여야 한다.
+  C10 휴게 규정(2026-12-05 추가). instance 에 work_rules({break_after_minutes, break_minutes})가 있으면,
+     근무가 break_after_minutes 이상인 인력은 휴게가 break_minutes 이상이어야 한다.
 
 원칙: 확실하지 않은 것을 0분이나 빈 값으로 대체하지 않는다.
 이동시간이 없으면 ROUTE_UNKNOWN 위반으로 기록하고 계산을 멈춘다.
@@ -40,6 +44,8 @@ OVERTIME = "OVERTIME"
 MISSING_REQUIRED = "MISSING_REQUIRED"
 DATA_INCONSISTENT = "DATA_INCONSISTENT"
 BENEFICIARY_OVERLAP = "BENEFICIARY_OVERLAP"
+QUOTA_EXCEEDED = "QUOTA_EXCEEDED"
+BREAK_RULE = "BREAK_RULE"
 
 # PRD 6.3 의 항목 번호와 검사 코드를 잇는다. 보고서에 그대로 쓴다.
 CONSTRAINT_OF = {
@@ -57,6 +63,8 @@ CONSTRAINT_OF = {
     MISSING_REQUIRED: "6.3-7",
     DATA_INCONSISTENT: "6.3-7",
     BENEFICIARY_OVERLAP: "6.3-2",
+    QUOTA_EXCEEDED: "6.3-9",
+    BREAK_RULE: "6.3-2",
 }
 
 
@@ -379,6 +387,35 @@ def verify(instance: dict, assignments: Iterable[dict]) -> Report:
                 rep.violations.append(Violation(
                     BENEFICIARY_OVERLAP, r2, None,
                     f"어르신 {ben}: {r1} 구간 {s1}~{e1} 과 {r2} 구간 {s2}~{e2} 가 겹침"))
+
+    # ── C9 어르신 월 지원 한도 ───────────────────────────────────────────
+    remaining = instance.get("quota_remaining")
+    full = instance.get("quota_minutes") or {}
+    if remaining is not None:
+        used: dict[str, int] = {}
+        for t in rep.timelines:
+            req = requests[t.request_id]
+            if req["service_type"] not in full:
+                continue
+            k = f"{req['beneficiary_id']}|{req['service_type']}"
+            used[k] = used.get(k, 0) + int(req.get("service_minutes") or 0)
+        for k, m in sorted(used.items()):
+            cap = int(remaining.get(k, full[k.split("|", 1)[1]]))
+            if m > cap:
+                rep.violations.append(Violation(
+                    QUOTA_EXCEEDED, None, None, f"어르신·서비스 {k}: 배정 {m}분이 이달 남은 {cap}분을 넘음"))
+
+    # ── C10 휴게 규정 ────────────────────────────────────────────────────
+    rules = instance.get("work_rules")
+    if rules:
+        after, need = int(rules.get("break_after_minutes", 240)), int(rules.get("break_minutes", 30))
+        busy = {t.worker_id for t in rep.timelines}
+        for wid in sorted(busy):
+            w = workers[wid]
+            length = int(w["shift_end_min"]) - int(w["shift_start_min"])
+            if length >= after and int(w.get("break_minutes") or 0) < need:
+                rep.violations.append(Violation(
+                    BREAK_RULE, None, wid, f"근무 {length}분인데 휴게 {w.get('break_minutes') or 0}분(규정 {need}분 이상)"))
 
     rep.timelines.sort(key=lambda t: t.request_id)
     return rep

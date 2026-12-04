@@ -138,6 +138,15 @@ def default_store_path() -> Path:
     return ROOT / "data" / "store" / "seoron.db"
 
 
+def _quota_cols(instance: dict, request_id: str) -> tuple:
+    """확정 배정에 남길 (대상자, 서비스, 한도에서 쓴 분). 요청을 찾지 못하면 비워 둔다(0으로 채우지 않음)."""
+    req = next((r for r in (instance or {}).get("requests", []) if r["request_id"] == request_id), None)
+    if req is None:
+        return (None, None, None)
+    m = req.get("service_minutes")
+    return (req["beneficiary_id"], req["service_type"], None if m is None else int(m))
+
+
 def _now() -> str:
     return dt.datetime.now(KST).isoformat(timespec="seconds")
 
@@ -205,6 +214,11 @@ class Store:
                     con.execute(f"ALTER TABLE planning_runs ADD COLUMN {c} TEXT")
             if "snapshot_gz" not in cols:          # AT-20: 입력 스냅샷 자체(압축)를 남겨 다시 계산할 수 있게
                 con.execute("ALTER TABLE planning_runs ADD COLUMN snapshot_gz BLOB")
+            # 어르신 월 한도(2026-12-05): 확정 배정마다 누구의 어떤 서비스에 몇 분을 썼는지 남긴다
+            acols = {r["name"] for r in con.execute("PRAGMA table_info(assignments)")}
+            for c, t in (("beneficiary_id", "TEXT"), ("service_type", "TEXT"), ("quota_minutes", "INTEGER")):
+                if c not in acols:
+                    con.execute(f"ALTER TABLE assignments ADD COLUMN {c} {t}")
         finally:
             con.close()
 
@@ -527,6 +541,18 @@ class Store:
             raise ValueError(f"{what}: 근무 시작이 끝보다 빨라야 합니다")
         if int(brk_len) < 0 or not (int(start) <= int(brk) and int(brk) + int(brk_len) <= int(end)):
             raise ValueError(f"{what}: 휴게가 근무시간 안에 있어야 합니다")
+        from planner.work_rules import check_shift
+        check_shift(int(start), int(end), int(brk_len), what)       # 4시간 이상이면 휴게 30분(2026-12-05)
+
+    @staticmethod
+    def _check_week_profile(profile: dict, what: str) -> None:
+        """요일별 시간표·주 15시간(휴게 포함) 검사(2026-12-05). 활동 중지 인력은 보지 않는다."""
+        from planner.work_rules import check_week, normalize_week, profile_week_minutes
+        if not profile.get("active", True):
+            return
+        if profile.get("week_slots"):
+            normalize_week(profile["week_slots"])
+        check_week(profile_week_minutes(profile), what)
 
     def save_worker_profile(self, worker_id: str, profile: dict, *, actor: str) -> None:
         """인력 설정을 저장한다(기본 자료 위에 덮어씀). 출발지는 받지 않는다."""
@@ -538,6 +564,7 @@ class Store:
             raise ValueError(f"{worker_id}: 활동 중인 인력은 수행 서비스가 하나 이상 있어야 합니다")
         if int(profile.get("max_work_minutes") or 0) <= 0:
             raise ValueError(f"{worker_id}: 하루 최대 근무(분)는 1분 이상이어야 합니다")
+        self._check_week_profile(profile, worker_id)
         now = _now()
         with self._tx(immediate=True) as con:
             old = con.execute("SELECT payload_json, version FROM worker_profiles WHERE worker_id=?",
@@ -676,10 +703,11 @@ class Store:
             prof = approve["profile"]
             if not prof.get("skills"):
                 raise ValueError("맡길 서비스를 하나 이상 골라 주세요")
-            if not prof.get("weekdays"):
+            if not prof.get("weekdays") and not prof.get("week_slots"):
                 raise ValueError("근무 요일을 하나 이상 골라 주세요")
             self._check_times(prof["shift_start_min"], prof["shift_end_min"], prof["break_start_min"],
                               prof["break_minutes"], applicant_id)
+            self._check_week_profile(prof, applicant_id)
         now = _now()
         with self._tx(immediate=True) as con:
             row = con.execute("SELECT * FROM applicants WHERE applicant_id=?", (applicant_id,)).fetchone()
@@ -721,14 +749,20 @@ class Store:
                  "applicant_id": p.get("applicant_id"), "base": p["base"]}
                 for p in self.places("worker") if p.get("base")]
 
-    def upsert_shifts(self, rows: list[dict], *, actor: str, source: str) -> dict:
-        """날짜별 근무(휴무·근무 변경)를 넣거나 바꾼다. → {new, changed, unchanged}"""
+    def upsert_shifts(self, rows: list[dict], *, actor: str, source: str,
+                      week_base: dict[str, dict[int, int]] | None = None) -> dict:
+        """날짜별 근무(휴무·근무 변경)를 넣거나 바꾼다. → {new, changed, unchanged}
+
+        주 15시간(휴게 포함) 검사: 그 주의 기본 근무(요일별 분) + 이미 넣은 날짜별 근무 + 이번 행으로 합계를 낸다.
+        기본 근무는 저장된 인력 설정에서 찾고, 없으면 week_base[인력](가상 인력 기본 자료)을 쓴다. 둘 다 없으면 주 검사는 건너뛴다.
+        """
         if not actor.strip():
             raise ValueError("처리자가 필요합니다")
         for r in rows:
             if not r.get("off"):
                 self._check_times(r["start_min"], r["end_min"], r["break_start_min"], r["break_minutes"],
                                   f"{r['worker_id']} {r['service_date']}")
+        self._check_week_shifts(rows, week_base or {})
         out = {"new": 0, "changed": 0, "unchanged": 0}
         now = _now()
         with self._tx(immediate=True) as con:
@@ -756,6 +790,30 @@ class Store:
         with self._tx(immediate=True) as con:
             con.execute("DELETE FROM worker_shifts WHERE worker_id=? AND service_date=?", (worker_id, service_date))
             self._audit(con, actor, "worker:shift_delete", "worker", worker_id, service_date)
+
+    def _check_week_shifts(self, rows: list[dict], week_base: dict[str, dict[int, int]]) -> None:
+        from planner.work_rules import check_week, day_minutes_by_weekday, week_total_with_changes
+        if not rows:
+            return
+        profiles = self.worker_profiles()
+        changes: dict[str, dict[str, int]] = {}
+        for r in self.all_shifts():
+            changes.setdefault(r["worker_id"], {})[r["service_date"]] = 0 if r.get("off") else                 int(r["end_min"]) - int(r["start_min"])
+        for r in rows:
+            changes.setdefault(r["worker_id"], {})[r["service_date"]] = 0 if r.get("off") else                 int(r["end_min"]) - int(r["start_min"])
+        for r in rows:
+            wid = r["worker_id"]
+            prof = profiles.get(wid)
+            if prof is not None and not prof.get("active", True):
+                continue
+            if prof is not None and (prof.get("week_slots") or prof.get("weekdays")):
+                base = day_minutes_by_weekday(prof)
+            elif wid in week_base:
+                base = {int(k): int(v) for k, v in week_base[wid].items()}
+            else:
+                continue
+            check_week(week_total_with_changes(r["service_date"], base, changes.get(wid, {})),
+                       f"{wid} {r['service_date']}이 든 주")
 
     def day_shifts(self, service_date: str) -> dict[str, dict]:
         con = self._connect()
@@ -785,7 +843,23 @@ class Store:
                 "exclude_ids": sorted(self.cancelled_ids(service_date)),
                 "worker_profiles": profiles, "day_shifts": shifts,
                 "extra_places": [{k: p[k] for k in ("node_id", "lat", "lon")} for p in self.places()],
-                "extra_workers": [w["base"] for w in self.registered_workers()]}
+                "extra_workers": [w["base"] for w in self.registered_workers()],
+                "quota_used": self.month_quota_used(service_date)}
+
+    def month_quota_used(self, service_date: str) -> dict[str, int]:
+        """그달(service_date 의 연-월) 다른 날 확정된 배정이 쓴 어르신 지원 시간 {"대상자|서비스": 분}.
+
+        그날 확정분은 넣지 않는다(그날 계산이 확정 일정을 잠가 다시 센다). 한도 기록 전(2026-12-05 이전) 확정은 빠진다."""
+        con = self._connect()
+        try:
+            rows = con.execute(
+                "SELECT beneficiary_id, service_type, SUM(quota_minutes) AS m FROM assignments"
+                " WHERE status='confirmed' AND substr(service_date,1,7)=? AND service_date<>?"
+                " AND quota_minutes IS NOT NULL GROUP BY beneficiary_id, service_type",
+                (service_date[:7], service_date)).fetchall()
+        finally:
+            con.close()
+        return {f"{r['beneficiary_id']}|{r['service_type']}": int(r["m"]) for r in rows}
 
     def confirmed_dates(self, worker_id: str | None = None) -> list[str]:
         con = self._connect()
@@ -878,10 +952,11 @@ class Store:
                 if b_map.get(rid) == a:
                     continue
                 con.execute("INSERT INTO assignments(assignment_id, run_id, request_id, worker_id, service_date,"
-                            " arrive_min, status, approval_version, actor, created_at, updated_at)"
-                            " VALUES (?,?,?,?,?,?,'confirmed',?,?,?,?)",
+                            " arrive_min, status, approval_version, actor, created_at, updated_at,"
+                            " beneficiary_id, service_type, quota_minutes)"
+                            " VALUES (?,?,?,?,?,?,'confirmed',?,?,?,?,?,?,?)",
                             (uuid.uuid4().hex, eid, rid, a["worker_id"], service_date, int(a["arrive_min"]),
-                             after, actor, now, now))
+                             after, actor, now, now, *_quota_cols(proposal.instance_after, rid)))
                 self._audit(con, actor, "event:confirm", "assignment", rid, service_date, current, after,
                             {"event_id": eid, "worker_id": a["worker_id"], "arrive_min": a["arrive_min"]})
             # 요청 값 남기기: 취소 → cancelled, 지연·연장 → 바뀐 값으로 ready
@@ -1123,10 +1198,11 @@ class Store:
             now = _now()
             for a in accepted:
                 con.execute("INSERT INTO assignments(assignment_id, run_id, request_id, worker_id, service_date,"
-                            " arrive_min, status, approval_version, actor, created_at, updated_at)"
-                            " VALUES (?,?,?,?,?,?,'confirmed',?,?,?,?)",
+                            " arrive_min, status, approval_version, actor, created_at, updated_at,"
+                            " beneficiary_id, service_type, quota_minutes)"
+                            " VALUES (?,?,?,?,?,?,'confirmed',?,?,?,?,?,?,?)",
                             (uuid.uuid4().hex, run_id, a["request_id"], a["worker_id"], service_date,
-                             a["arrive_min"], after, actor, now, now))
+                             a["arrive_min"], after, actor, now, now, *_quota_cols(instance, a["request_id"])))
                 self._audit(con, actor, ACCEPT, "assignment", a["request_id"], service_date, current, after,
                             {"worker_id": a["worker_id"], "arrive_min": a["arrive_min"], "run_id": run_id,
                              "modified_by_staff": a["modified"], **({"basis": basis} if basis else {})})

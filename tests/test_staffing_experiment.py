@@ -77,10 +77,11 @@ def test_stagger_breaks_cycles_and_keeps_length(inst):
         assert by[w0["worker_id"]]["break_minutes"] == w0["break_minutes"]
 
 
-def test_stagger_breaks_outside_shift_raises(inst):
+def test_stagger_breaks_outside_shift_keeps_original(inst):
+    """정한 시각이 근무 밖이면(반일 근무 등, 2026-12-05) 그 인력의 원래 휴게를 그대로 둔다."""
     from simulator.experiment import stagger_breaks
-    with pytest.raises(ValueError):
-        stagger_breaks(inst, starts=[100])
+    out = stagger_breaks(inst, starts=[100])
+    assert [w["break_start_min"] for w in out["workers"]] == [w["break_start_min"] for w in inst["workers"]]
 
 
 @pytest.mark.parametrize("algo", ["request_order", "nearest", "optimize"])

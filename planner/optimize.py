@@ -124,7 +124,19 @@ def _escort_latest(req: dict, travel: dict) -> int:
     return min(int(req["latest_start_min"]), deadline)
 
 
-def optimize(instance: dict, time_limit_sec: int = TIME_LIMIT_SEC,
+def _quota_dict(b: dict) -> dict:
+    return dict(b)
+
+
+def optimize(instance: dict, time_limit_sec: int = TIME_LIMIT_SEC, seed: int = 42, repair: bool = True,
+             warm_start: bool = True, locked: list[dict] | None = None) -> "OptimizeResult":
+    """어르신 월 한도(planner.quota)를 먼저 적용한 뒤 _optimize 로 계산한다. 한도를 넘는 요청은 QUOTA_EXCEEDED 미배정."""
+    from planner.quota import with_quota
+    return with_quota(_quota_dict)(_optimize)(instance, time_limit_sec=time_limit_sec, seed=seed, repair=repair,
+                                             warm_start=warm_start, locked=locked)
+
+
+def _optimize(instance: dict, time_limit_sec: int = TIME_LIMIT_SEC,
              seed: int = 42, repair: bool = True, warm_start: bool = True,
              locked: list[dict] | None = None) -> OptimizeResult:
     """locked: 확정 일정 [{request_id, worker_id, arrive_min}] — 인력·도착 시각을 그대로 두고 나머지만 계산한다(FR-20).

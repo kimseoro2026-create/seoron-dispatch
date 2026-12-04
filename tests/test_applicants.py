@@ -40,11 +40,17 @@ def test_missing_column_reports_question_name():
 def test_small_helpers():
     assert normalize_phone("abc") is None and mask_phone("010-1234-5678") == "010-****-5678"
     assert parse_slot("09:00~13:00, 13:00~18:00") == "종일"
+    assert parse_slot("09:00~13:00, 13:00~16:00") == "종일"
+    assert parse_slot("13:00~16:00") == "오후"
     assert match_dongs("동탄 9동 근처", DONGS) == (["동탄9동"], False)
     half = worker_profile(skills=["household_support"], time_slot="오후", weekdays=[1, 3])
-    assert (half["shift_start_min"], half["shift_end_min"], half["break_minutes"]) == (780, 1080, 0)
+    # 근무 규정(2026-12-05): 오후 13~16시(휴게 없음), 오전·종일은 휴게 30분
+    assert (half["shift_start_min"], half["shift_end_min"], half["break_minutes"]) == (780, 960, 0)
+    assert half["week_slots"] == {"1": "오후", "3": "오후"}
+    morning = worker_profile(skills=["household_support"], time_slot="오전", weekdays=[0, 2, 4])
+    assert (morning["break_start_min"], morning["break_minutes"]) == (720, 30)
     full = worker_profile(skills=["hospital_escort"], time_slot="종일", weekdays=[0])
-    assert (full["break_start_min"], full["break_minutes"], full["max_work_minutes"]) == (720, 60, 480)
+    assert (full["break_start_min"], full["break_minutes"], full["max_work_minutes"]) == (720, 30, 480)
 
 
 def _imported(store):
@@ -97,7 +103,7 @@ def test_approve_registers_worker_used_by_engine(_temp_store):
     thu, fri = "2026-12-03", "2026-12-04"                       # 목·금
     inst = load_day(data, thu, **s.day_inputs(thu))
     new = next(w for w in inst.workers if w["worker_id"] == wid)
-    assert (new["shift_start_min"], new["shift_end_min"], new["break_minutes"]) == (540, 780, 0)
+    assert (new["shift_start_min"], new["shift_end_min"], new["break_minutes"]) == (540, 780, 30)   # 4시간 → 휴게 30분
     assert all((new["base_node"], r["home_node"]) in inst.travel for r in inst.requests)   # 대략 이동시간이 채워짐
     assert wid not in {w["worker_id"] for w in load_day(data, fri, **s.day_inputs(fri)).workers}  # 근무 요일 아님
 
@@ -155,6 +161,12 @@ def test_page_flow_example_import_approve_then_worker_list(_temp_store):
     aid = at.selectbox(key="ap_pick").value
     at.checkbox(key=f"ap_q_{aid}").check()
     at.selectbox(key=f"ap_dong_{aid}").set_value("동탄2동")
+    # 첫 지원자는 종일·월~금(주 45시간) → 그대로는 주 15시간을 넘어 승인되지 않는다
+    at.button(key=f"FormSubmitter:ap_form_{aid}-승인 저장").click().run()
+    assert any("15시간" in e.value for e in at.error), [e.value for e in at.error]
+    for d in (1, 2, 3):
+        at.selectbox(key=f"ap_wk_{aid}_{d}").set_value("쉼")
+    at.selectbox(key=f"ap_wk_{aid}_4").set_value("오전")
     at.button(key=f"FormSubmitter:ap_form_{aid}-승인 저장").click().run()
     assert not at.exception, [e.message for e in at.exception]
     assert any("인력 W" in s.value for s in at.success), [s.value for s in at.success]
@@ -165,7 +177,8 @@ def test_page_flow_example_import_approve_then_worker_list(_temp_store):
     assert not wk.exception, [e.message for e in wk.exception]
     table = wk.dataframe[0].value
     row = table[table["인력"] == wid].iloc[0]
-    assert row["설정"].startswith("지원자 등록") and row["근무"] == "09:00~18:00"   # 첫 지원자는 종일
+    assert row["설정"].startswith("지원자 등록") and row["근무"] == "월 종일, 금 오전 (주 13시간)"
+    assert row["주 한도"] == "지킴"
 
 
 def test_page_auto_imports_sheet_responses(_temp_store, monkeypatch):

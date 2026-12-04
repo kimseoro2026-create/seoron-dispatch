@@ -209,7 +209,8 @@ def stagger_breaks(instance: dict, starts: Iterable[int] = DEFAULT_BREAK_STARTS)
     기본 데이터는 모든 인력이 같은 시각에 휴게한다. 병원동행은 2.5~4시간 연속 점유라
     휴게를 넘는 예약은 누구도 맡을 수 없다. 휴게 길이는 그대로 두고 시작 시각만
     worker_id 순서로 starts 를 돌아가며 배정한다(휴게 보장은 유지, 시각은 운영 가정).
-    근무시간 밖으로 나가는 시작 시각은 쓰지 않는다.
+    근무시간 밖으로 나가는 시작 시각은 쓰지 않는다. 휴게가 없는 인력(오후 3시간 근무)이나, 정한 시각이 그 인력의
+    근무(오전 09~13시 등) 밖인 인력은 원래 휴게를 그대로 둔다(2026-12-05 요일별 시간표).
     """
     starts = [int(s) for s in starts]
     workers = []
@@ -219,8 +220,9 @@ def stagger_breaks(instance: dict, starts: Iterable[int] = DEFAULT_BREAK_STARTS)
         w = dict(w)
         s = starts[pos[w["worker_id"]] % len(starts)]
         lo, hi = int(w["shift_start_min"]), int(w["shift_end_min"]) - int(w["break_minutes"])
-        if not lo <= s <= hi:
-            raise ValueError(f"{w['worker_id']} 휴게 시작 {s}분이 근무시간 밖입니다")
+        if int(w.get("break_minutes") or 0) <= 0 or not lo <= s <= hi:
+            workers.append(w)
+            continue
         w["break_start_min"] = s
         w.pop("break_latest_min", None)     # 시각을 정했으니 고정 휴게
         workers.append(w)
@@ -555,6 +557,9 @@ def run_experiment(data_dir: str | Path,
     rows: list[dict] = []
     cache: dict[str, dict] = {}
     cache_sel: dict[str, dict] = {}
+    # 어르신 월 한도(2026-12-05): (부하율, 시드, 방식, 연-월)마다 앞선 날 배정에 쓴 시간을 이어서 센다.
+    # 미래 정보가 아니다 — 계획 날짜보다 앞선 날의 결과만 쓴다(날짜 순서대로 돈다).
+    month_used: dict[tuple, dict[str, int]] = {}
 
     for date in all_dates:
         if date not in cache:
@@ -579,7 +584,10 @@ def run_experiment(data_dir: str | Path,
                     inst = transform(inst)
                 actual = load_factor(inst)
                 for algo in algorithms:
-                    res = run_day(inst, algo, seed=seed, time_limit_sec=time_limit_sec)
+                    used = month_used.setdefault((rho, seed, algo, date[:7]), {})
+                    inst_q = with_month_usage(inst, used)
+                    res = run_day(inst_q, algo, seed=seed, time_limit_sec=time_limit_sec)
+                    add_month_usage(used, inst_q, res.outcomes)
                     res.target_rho = rho
                     res.actual_rho = actual
                     rows.append(dict(res.as_row(), escort_mode=mode, select_escort=sel_mode,
@@ -594,6 +602,27 @@ def run_experiment(data_dir: str | Path,
                                  f"→ {res.assigned}/{res.requests}")
 
     return pd.DataFrame(rows)
+
+
+def with_month_usage(instance: dict, used: dict[str, int]) -> dict:
+    """그달 앞선 날 쓴 시간을 빼서 남은 한도(quota_remaining)를 다시 정한 instance."""
+    if instance.get("quota_remaining") is None:
+        return instance
+    full = instance.get("quota_minutes") or {}
+    return dict(instance, quota_remaining={k: max(0, int(full[k.split("|", 1)[1]]) - int(used.get(k, 0)))
+                                           for k in instance["quota_remaining"]})
+
+
+def add_month_usage(used: dict[str, int], instance: dict, outcomes: list[dict]) -> None:
+    """그날 배정된 요청의 서비스 시간을 그달 사용량에 더한다."""
+    from planner.quota import key
+    from planner.work_rules import request_quota_minutes
+    by_id = {r["request_id"]: r for r in instance["requests"]}
+    for o in outcomes:
+        if o["assigned"]:
+            r = by_id[o["request_id"]]
+            k = key(r["beneficiary_id"], r["service_type"])
+            used[k] = used.get(k, 0) + request_quota_minutes(r)
 
 
 def _area_of(data_dir: Path) -> dict[str, str]:

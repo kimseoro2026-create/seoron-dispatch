@@ -31,9 +31,12 @@ COLUMN_KO = {"submitted_at": "타임스탬프", "notice": "모집공고 확인",
              "consent": "개인정보 수집 및 이용 동의"}
 
 WEEKDAY_KO = "월화수목금토일"
-# 근무 가능 시간 → (근무 시작 분, 끝 분). 반일은 휴게 없음, 종일은 근무 규정대로 12~14시 중 1시간(사용자 확인 2026-12-03).
-SLOTS = {"오전": (540, 780), "오후": (780, 1080), "종일": (540, 1080)}
-SLOT_KO = {"오전": "오전 09:00~13:00", "오후": "오후 13:00~18:00", "종일": "종일 09:00~18:00"}
+# 근무 가능 시간 → (근무 시작 분, 끝 분). 근무 규정(2026-12-05): 오전 09~13, 오후 13~16, 종일 09~18.
+# 4시간 이상(오전·종일)은 휴게 30분, 오후(3시간)는 휴게 없음. 값은 planner.work_rules(config work_rules)에서 온다.
+from planner.work_rules import slot_label as _slot_label, slots as _slots  # noqa: E402
+
+SLOTS = _slots()
+SLOT_KO = {k: _slot_label(k) for k in SLOTS}
 QUALS = {"요양보호사": "요양보호사 자격증", "생활지원사": "생활지원사 경력 3년 이상"}
 
 
@@ -89,11 +92,11 @@ def parse_slot(text: str) -> str | None:
     t = str(text or "").replace(" ", "")
     if not t:
         return None
-    if "종일" in t or ("09:00~13:00" in t and "13:00~18:00" in t):
+    if "종일" in t or ("09:00~13:00" in t and ("13:00~18:00" in t or "13:00~16:00" in t)):
         return "종일"
     if "09:00~13:00" in t or t.startswith("09"):
         return "오전"
-    if "13:00~18:00" in t or t.startswith("13"):
+    if "13:00~18:00" in t or "13:00~16:00" in t or t.startswith("13"):
         return "오후"
     return None
 
@@ -168,12 +171,16 @@ def parse_csv(data: bytes, known_dongs: list[str]) -> ParsedTable:
     return parse_rows(table[0], table[1:], known_dongs)
 
 
-def worker_profile(*, skills: list[str], time_slot: str, weekdays: list[int]) -> dict:
-    """승인할 때 인력 설정(저장소 worker_profiles 형식)을 만든다. 반일은 휴게 없음, 종일은 12~14시 중 1시간."""
-    start, end = SLOTS[time_slot]
-    full = time_slot == "종일"
+def worker_profile(*, skills: list[str], time_slot: str | None = None, weekdays: list[int] | None = None,
+                   week_slots: dict | None = None) -> dict:
+    """승인할 때 인력 설정(저장소 worker_profiles 형식)을 만든다.
+
+    week_slots({요일: 시간표})를 주면 요일마다 다른 시간표, 아니면 고른 요일마다 time_slot 하나.
+    휴게는 근무 규정대로(4시간 이상이면 30분). 주 15시간(휴게 포함)을 넘으면 저장소가 승인을 막는다."""
+    from planner.work_rules import normalize_week, slot_shift
+    week = normalize_week(week_slots) if week_slots else {int(d): time_slot for d in (weekdays or [])}
+    first = slot_shift(next(iter(week.values())) if week else (time_slot or "종일"))
     return {"skills": [{"code": s, "valid_to": None} for s in skills],
-            "shift_start_min": start, "shift_end_min": end,
-            "break_start_min": 720 if full else start, "break_minutes": 60 if full else 0,
-            "max_work_minutes": 480 if full else end - start, "active": True,
-            "transport_modes": ["대중교통"], "region": "", "weekdays": sorted(set(int(d) for d in weekdays))}
+            **first, "max_work_minutes": min(480, first["shift_end_min"] - first["shift_start_min"]), "active": True,
+            "transport_modes": ["대중교통"], "region": "", "weekdays": sorted(week),
+            "week_slots": {str(d): v for d, v in sorted(week.items())}}

@@ -34,6 +34,7 @@ REASON_KO = {
     "NO_SKILL_MATCH": "자격 맞는 인력 없음", "ROUTE_UNKNOWN": "이동경로 확인 불가",
     "SOLVER_UNRESOLVED": "계산 중 배정 못 함", "MISSING_REQUIRED": "필수 정보 부족",
     "BENEFICIARY_BUSY": "같은 어르신의 다른 일정과 시간이 겹침",
+    "QUOTA_EXCEEDED": "이달 지원 시간(가사 32시간·동행 12시간)을 다 씀",
 }
 # 화면에 보이는 상태 이름(저장소 값은 그대로 두고 말만 쉽게)
 SHOW = {STATUS_CONFIRMED: "확정", STATUS_PROPOSED: "확정 대기", STATUS_UNASSIGNED: "배정 못 함",
@@ -145,7 +146,7 @@ info_strip([
     ("날짜", _kdate(date) + (" · 오늘" if date == today else "")),
     ("배정 방식", algorithm),
     ("우선순위 기준", f"퇴원 {hp_days}일 이내 = 높음"),
-    ("근무·휴게", "09~18시 · 휴게 12~14시 중 1시간"),
+    ("근무·휴게", "오전 9~13 · 오후 13~16 · 종일 9~18, 4시간 이상 휴게 30분, 주 15시간 이하"),
 ])
 
 # ── 숫자 카드(아래 목록과 같은 행으로 센다) ─────────────────────────────────

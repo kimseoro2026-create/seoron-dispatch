@@ -127,6 +127,7 @@ VIOLATION_KO = {
     "ROUTE_UNKNOWN": "이동 경로 모름", "SHIFT_VIOLATION": "근무시간 밖", "BREAK_VIOLATION": "휴게 못 지킴",
     "OVERLAP": "인력 일정 겹침", "OVERTIME": "초과근무", "MISSING_REQUIRED": "필수 정보 빠짐",
     "DATA_INCONSISTENT": "자료 서로 안 맞음", "BENEFICIARY_OVERLAP": "같은 어르신 일정 겹침",
+    "QUOTA_EXCEEDED": "어르신 월 지원 시간 넘음", "BREAK_RULE": "휴게 규정(4시간 이상 30분) 안 지킴",
 }
 
 

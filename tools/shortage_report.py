@@ -19,6 +19,7 @@ REASON = {
     "TIME_WINDOW_CONFLICT": "시간창 충돌", "NO_CAPACITY": "인력 여유 없음", "NO_SKILL_MATCH": "자격 맞는 인력 없음",
     "SOLVER_UNRESOLVED": "계산 중 미해결", "UNKNOWN": "사유 미상",
     "BENEFICIARY_BUSY": "같은 어르신 일정 겹침",
+    "QUOTA_EXCEEDED": "월 지원 시간 부족",
 }
 IDLE = {
     "CAPACITY": "빈 일정이면 가능 → 인력 여유 부족", "BREAK": "빈 일정이어도 불가 → 휴게 시각과 충돌",
