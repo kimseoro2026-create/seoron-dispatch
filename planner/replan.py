@@ -24,7 +24,7 @@ import hashlib
 import json
 from dataclasses import dataclass, field
 
-from planner.baseline import _State, _occupancy, _travel_map, _try_assign
+from planner.baseline import hole_of, _State, _occupancy, _travel_map, _try_assign
 from planner.reschedule import _fits_at
 
 KIND_CANCEL = "cancel"
@@ -100,7 +100,8 @@ def _resequence(worker: dict, fixed: list[dict], flex: list[dict], by_id: dict, 
         end, span = _occupancy(req, travel, t)
         leg = travel.get((st.cursor, req["home_node"]))
         leg = int(round(leg)) if leg is not None else 0
-        st.commit(req["home_node"], t - leg, end if end is not None else t, leg + span)
+        st.commit(req["home_node"], t - leg, end if end is not None else t, leg + span,
+                  hole=hole_of(st, req, travel, t))
         kept.append({"request_id": j["request_id"], "worker_id": worker["worker_id"], "arrive_min": t})
     st.free = max(st.free, t0)
     retimed, displaced = [], []
@@ -119,7 +120,7 @@ def _resequence(worker: dict, fixed: list[dict], flex: list[dict], by_id: dict, 
         end, span = _occupancy(req, travel, t)
         leg = travel.get((st.cursor, req["home_node"]))
         leg = int(round(leg)) if leg is not None else 0
-        st.commit(req["home_node"], int(t) - leg, end, leg + span)
+        st.commit(req["home_node"], int(t) - leg, end, leg + span, hole=hole_of(st, req, travel, int(t)))
         kept.append({"request_id": j["request_id"], "worker_id": worker["worker_id"], "arrive_min": int(t)})
     return kept, retimed, displaced
 

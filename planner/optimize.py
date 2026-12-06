@@ -269,6 +269,16 @@ def _optimize(instance: dict, time_limit_sec: int = TIME_LIMIT_SEC,
             lo_b, hi_b, len_b = break_window(w)
             b_vars.append(solver.IntVar(lo_b, hi_b, f"brk{k}") if hb else solver.IntVar(far, far, f"brk{k}"))
             b_lens.append(len_b if hb else 0)
+        # 2026-12-06 실험용 옵션: break_in_hospital_wait 인력은 병원 체류 구간 안에서 휴게를 쓸 수 있다(planner.breaks).
+        wait_ok = [0] + [1 if w.get("break_in_hospital_wait") else 0 for w in workers]
+        hole_off: dict[int, tuple[int, int]] = {}
+        if any(wait_ok):
+            for i in spans:
+                req = requests[i]
+                if req["service_type"] == "hospital_escort":
+                    to_h = travel.get((req["home_node"], req["hospital_node"]))
+                    if to_h is not None:
+                        hole_off[i] = (int(round(to_h)), int(req["hospital_stay_min"]))
         for ix in range(size):
             if routing.IsEnd(ix):
                 continue
@@ -280,7 +290,15 @@ def _optimize(instance: dict, time_limit_sec: int = TIME_LIMIT_SEC,
             if svc > 0:
                 v_before = solver.IsLessOrEqualCstVar(cum + svc - b_s, 0)
                 v_after = solver.IsGreaterOrEqualCstVar(cum - b_e, 0)
-                solver.Add(v_before + v_after >= 1)
+                node = manager.IndexToNode(ix)
+                off = hole_off.get(node - W) if node >= W else None
+                if off is not None:
+                    in_a = solver.IsGreaterOrEqualCstVar(b_s - cum, off[0])
+                    in_b = solver.IsLessOrEqualCstVar(b_e - cum, off[0] + off[1])
+                    v_wait = solver.IsEqualCstVar(in_a + in_b + solver.Element(wait_ok, veh1), 3)
+                    solver.Add(v_before + v_after + v_wait >= 1)
+                else:
+                    solver.Add(v_before + v_after >= 1)
             before = solver.IsLessOrEqualCstVar(cum + tr - b_s, 0)
             after = solver.IsGreaterOrEqualCstVar(cum + sl + svc - b_e, 0)
             solver.Add(before + after >= 1)
@@ -406,7 +424,8 @@ def _optimize(instance: dict, time_limit_sec: int = TIME_LIMIT_SEC,
     # (모델 시각은 finalizer 로 정해지지만, 기준선·검증기와 똑같은 계산으로 한 번 더 맞춘다.
     #  모델과 실제 계산이 어긋나 빠지는 요청은 route_dropped 에 남긴다 — 11/12 수정 후 표본 20일에서 0건.)
     # 순서가 정해지면 가장 이르게 도착하는 것이 늘 가장 낫다(시간창·휴게·근무 종료 모두 '늦을수록 불리').
-    from planner.baseline import BENEFICIARY_BUSY, _State, _legs, _occupancy, _travel_map, _try_assign, person_clash
+    from planner.baseline import (BENEFICIARY_BUSY, _State, _legs, _occupancy, _travel_map, _try_assign, hole_of,
+                                  person_clash)
     tmap = _travel_map(instance["travel"])
     lm = leg_maps(instance, tmap)
     from planner.travel_modes import worker_travels
@@ -443,7 +462,7 @@ def _optimize(instance: dict, time_limit_sec: int = TIME_LIMIT_SEC,
                     continue
                 leg = int(round(_legs(st, tmap)[(st.cursor, req["home_node"])]))
                 end, span = _occupancy(req, tmap, t)
-                st.commit(req["home_node"], int(t) - leg, end, leg + span)
+                st.commit(req["home_node"], int(t) - leg, end, leg + span, hole=hole_of(st, req, tmap, int(t)))
                 seen.add(i)
                 out.append({"request_id": req["request_id"], "worker_id": workers[k]["worker_id"],
                             "arrive_min": int(t)})
@@ -631,7 +650,7 @@ def _repair(instance: dict, assignments: list[dict], dropped_ids: list[str],
 
     정직하게: 이 후처리를 켠 optimize 는 'OR-Tools 결과 + 조건부 덧붙이기'다.
     """
-    from planner.baseline import _State, _legs, _occupancy, _try_assign
+    from planner.baseline import hole_of, _State, _legs, _occupancy, _try_assign
     from planner.travel_modes import leg_maps
 
     workers = {w["worker_id"]: w for w in instance["workers"]}
@@ -654,7 +673,8 @@ def _repair(instance: dict, assignments: list[dict], dropped_ids: list[str],
             end, span = _occupancy(req, travel, int(a["arrive_min"]))
             if end is None:
                 continue
-            st.commit(req["home_node"], int(a["arrive_min"]) - leg, end, leg + span)
+            st.commit(req["home_node"], int(a["arrive_min"]) - leg, end, leg + span,
+                      hole=hole_of(st, req, travel, int(a["arrive_min"])))
 
     # 버려진 요청을 우선순위·마감 순으로 다시 시도
     cand = [reqs[r] for r in dropped_ids if r in reqs]
@@ -681,7 +701,7 @@ def _repair(instance: dict, assignments: list[dict], dropped_ids: list[str],
         end, span = _occupancy(req, travel, t)
         if end is None:
             continue
-        st.commit(req["home_node"], int(t) - leg, end, leg + span)
+        st.commit(req["home_node"], int(t) - leg, end, leg + span, hole=hole_of(st, req, travel, int(t)))
         added.append({"request_id": req["request_id"],
                       "worker_id": st.worker["worker_id"], "arrive_min": t})
 

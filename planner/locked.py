@@ -11,7 +11,7 @@
 from __future__ import annotations
 
 from planner.baseline import (BENEFICIARY_BUSY, BaselineResult, NO_SKILL_MATCH, ROUTE_UNKNOWN, TIME_WINDOW_CONFLICT,
-                              Unassigned, _State, _occupancy, _travel_map, _try_assign, person_clash, person_spans)
+                              Unassigned, _State, _occupancy, hole_of, _travel_map, _try_assign, person_clash, person_spans)
 from planner.reschedule import _fits_at
 
 
@@ -39,7 +39,7 @@ def _sequence(worker: dict, jobs: list[dict], by_id: dict, travel: dict, locked_
         end, span = _occupancy(req, travel, t)
         leg = travel.get((st.cursor, req["home_node"]))
         leg = int(round(leg)) if leg is not None else 0
-        st.commit(req["home_node"], int(t) - leg, end, leg + span)
+        st.commit(req["home_node"], int(t) - leg, end, leg + span, hole=hole_of(st, req, travel, int(t)))
         out.append({"request_id": j["request_id"], "worker_id": worker["worker_id"], "arrive_min": int(t)})
     return out
 

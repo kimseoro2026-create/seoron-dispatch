@@ -50,7 +50,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from planner.baseline import _State, _occupancy, _travel_map, _try_assign
+from planner.baseline import hole_of, _State, _occupancy, _travel_map, _try_assign
 
 # 재배정 결과 분류
 REFILLED = "refilled"            # 빈 슬롯을 다른 요청으로 채웠다
@@ -329,7 +329,9 @@ def _fits_at(st: _State, req: dict, travel: dict, t: int) -> bool:
     if end is None or end > shift_end:
         return False
     from planner.breaks import slot as break_slot
-    if int(w.get("break_minutes") or 0) > 0 and break_slot(st.busy + [(depart, end)], w) is None:
+    hole = hole_of(st, req, travel, t)
+    if int(w.get("break_minutes") or 0) > 0 and break_slot(st.busy + [(depart, end)], w,
+                                                       st.holes + ([hole] if hole else [])) is None:
         return False                        # 이 일을 넣으면 휴게창 안에 빈 1시간이 안 남는다
     if cap and st.work_min + leg + span > cap:
         return False
@@ -372,7 +374,7 @@ def _retime(worker: dict, jobs: list[dict], travel: dict, by_id: dict
         end, span = _occupancy(req, travel, t)
         leg = travel.get((st.cursor, req["home_node"]))
         leg = int(round(leg)) if leg is not None else 0
-        st.commit(req["home_node"], int(t) - leg, end, leg + span)
+        st.commit(req["home_node"], int(t) - leg, end, leg + span, hole=hole_of(st, req, travel, int(t)))
         kept.append({"request_id": job["request_id"], "worker_id": worker["worker_id"],
                      "arrive_min": int(t), "end_min": int(end)})
     return kept, retimed, displaced

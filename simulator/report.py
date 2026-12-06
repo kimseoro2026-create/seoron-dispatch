@@ -29,6 +29,7 @@ class Scenario:
     extend_scope: str = "escort"   # escort(동행 가능 인력) / all(모든 인력)
     shift_offset: int = 0    # 동행 가능 인력의 근무 시작·끝을 같이 옮김(분, 음수 = 앞당김). 근무 길이는 그대로
     offset_every: int = 1    # 1 = 동행 인력 모두, 2 = worker_id 순서로 한 명 건너 한 명(절반)
+    break_in_wait: bool = False  # 병원 체류 중 휴게 허용(2026-12-06 실험용 가정, planner.breaks.wait_hole)
 
     def apply(self, instance: dict) -> dict:
         out = change_staffing(instance, add=self.add) if self.add else instance
@@ -36,7 +37,13 @@ class Scenario:
         out = stagger_breaks(out) if self.staggered else out
         out = stagger_breaks(out, self.break_starts) if self.break_starts else out
         out = set_escort_break(out, self.escort_break) if self.escort_break is not None else out
+        out = allow_break_in_wait(out) if self.break_in_wait else out
         return extend_shifts(out, self.extend_end, self.extend_scope) if self.extend_end else out
+
+
+def allow_break_in_wait(instance: dict) -> dict:
+    """모든 인력에 '병원 체류 중 휴게 가능' 표시를 붙인다(실험용 가정 — 기관 규정 확인 전)."""
+    return {**instance, "workers": [dict(w, break_in_hospital_wait=True) for w in instance["workers"]]}
 
 
 def set_escort_break(instance: dict, start: int) -> dict:
@@ -144,8 +151,15 @@ OUT_OF_RULE = [
     Scenario("stagger_split60", "휴게 11~14시 분산 + 동행 인력 절반만 60분 일찍 출근(규정 밖)", staggered=True,
              shift_offset=-60, offset_every=2),
 ]
+# 병원 체류 중 휴게(2026-12-06 사용자 요청 실험). 2026-11-22 확인 규정은 '병원 대기 휴게는 계획에 넣지 않음'이라
+# 지금은 가정 시나리오다. 기관이 인정하면 규정 안으로 옮긴다.
+WAIT_ASSUMED = [
+    Scenario("wait", "병원 체류 중 휴게(가정)", break_in_wait=True),
+    Scenario("brk2_wait", "휴게 12·13시 나눔 + 병원 체류 중 휴게(가정)", break_starts=BREAK_12_13, break_in_wait=True),
+    Scenario("wait_add1", "병원 체류 중 휴게(가정) + 동행 인력 +1", add=1, break_in_wait=True),
+]
 ESCORT_SCENARIOS = OUT_OF_RULE[3:]   # 예전 이름 호환
-ALL_SCENARIOS = SCENARIOS + RULE_EXTRA + OUT_OF_RULE
+ALL_SCENARIOS = SCENARIOS + RULE_EXTRA + OUT_OF_RULE + WAIT_ASSUMED
 BY_KEY = {s.key: s for s in ALL_SCENARIOS}
 
 

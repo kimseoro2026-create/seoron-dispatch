@@ -80,13 +80,22 @@ class _State:
     free: int
     work_min: int = 0
     legs: dict | None = None   # 인력별 이동수단 표(planner.travel_modes). None 이면 공용 표
-    busy: list = field(default_factory=list)   # 맡은 일 구간 [(출발, 점유 끝)] — 휴게창 안 빈 1시간 판단용
+    busy: list = field(default_factory=list)   # 맡은 일 구간 [(출발, 점유 끝)] — 휴게창 안 빈 시간 판단용
+    holes: list = field(default_factory=list)  # busy 안에서 휴게를 쓸 수 있는 병원 체류 구간(옵션, breaks.wait_hole)
 
-    def commit(self, node: str, depart: int, end: int, work: int) -> None:
-        """일 하나를 일정에 올린다(위치·가용 시각·근무 누적·일 구간)."""
+    def commit(self, node: str, depart: int, end: int, work: int, hole: tuple[int, int] | None = None) -> None:
+        """일 하나를 일정에 올린다(위치·가용 시각·근무 누적·일 구간). hole 은 breaks.wait_hole 결과."""
         self.work_min += int(work)
         self.cursor, self.free = node, int(end)
         self.busy.append((int(depart), int(end)))
+        if hole is not None:
+            self.holes.append(hole)
+
+
+def hole_of(state: "_State", req: dict, travel: dict, arrive: int) -> tuple[int, int] | None:
+    """이 인력이 이 요청을 arrive 에 맡을 때 휴게를 쓸 수 있는 병원 체류 구간(옵션이 꺼져 있으면 None)."""
+    from planner.breaks import wait_hole
+    return wait_hole(req, travel, arrive, state.worker)
 
 
 def _legs(state: "_State", travel: dict):
@@ -157,7 +166,9 @@ def _try_assign(state: _State, req: dict, travel: dict) -> tuple[int | None, str
         if end is None:
             return None, ROUTE_UNKNOWN
         depart = t - leg
-        if brk_len > 0 and break_slot(state.busy + [(depart, end)], w) is None:
+        hole = hole_of(state, req, travel, t)
+        if brk_len > 0 and break_slot(state.busy + [(depart, end)], w,
+                                      state.holes + ([hole] if hole else [])) is None:
             b0 = max(state.free, brk_lo, shift_start)
             if b0 > brk_hi or b0 + brk_len + leg <= t:
                 return None, NO_CAPACITY      # 휴게창을 이미 지났거나 미뤄도 안 된다
@@ -269,7 +280,7 @@ def _run(order: Iterable[dict], instance: dict, choose) -> BaselineResult:
         result.assignments.append({"request_id": req["request_id"],
                                    "worker_id": st.worker["worker_id"],
                                    "arrive_min": t})
-        st.commit(req["home_node"], t - leg, end, leg + span)
+        st.commit(req["home_node"], t - leg, end, leg + span, hole=hole_of(st, req, travel, t))
         spans.setdefault(req["beneficiary_id"], []).append((t, int(end), req["request_id"]))
 
     return result
