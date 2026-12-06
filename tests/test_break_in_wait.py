@@ -1,5 +1,5 @@
-"""실험용 옵션(2026-12-06): 병원 체류 중 휴게. 인력에 break_in_hospital_wait=True 일 때만
-병원 체류 구간(병원 도착 ~ +hospital_stay_min) 안의 휴게를 인정한다. 기본(옵션 없음)은 예전 규칙 그대로."""
+"""병원 체류 중 휴게(2026-12-06 실험 → 12-07 기관 인정). 인력에 break_in_hospital_wait=True 일 때만
+병원 체류 구간(병원 도착 ~ +hospital_stay_min) 안의 휴게를 인정한다. load_day 가 config 를 보고 표시를 붙인다."""
 from __future__ import annotations
 
 import pytest
@@ -81,3 +81,10 @@ def test_engines_assign_only_with_option(algo):
     assert off.assignments == []
     assert [a["request_id"] for a in on.assignments] == ["R1"]
     assert verify(_inst(True), on.assignments).ok
+
+
+def test_load_day_marks_workers_from_config():
+    from planner.data import hospital_wait_break, load_day, service_dates
+    assert hospital_wait_break() is True          # config simulation.break_rule.in_hospital_wait
+    day = load_day("data/processed", service_dates("data/processed")[0])
+    assert day.workers and all(w.get("break_in_hospital_wait") for w in day.workers)

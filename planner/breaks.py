@@ -5,9 +5,9 @@
   break_latest_min  가장 늦은 시각(없으면 break_start_min 과 같다 = 예전처럼 고정)
   break_minutes     휴게 길이
 휴게 중에는 이동도 서비스도 하지 않는다. 대기(다음 일을 기다리며 쉬는 시간)는 그 자체로 휴게가 될 수 있다.
-병원 대기는 휴게로 치지 않는다(병원동행 점유 구간 전체가 일).
-예외(2026-12-06 실험용 가정): 인력 dict 에 break_in_hospital_wait=True 이면 병원 체류 구간
-(병원 도착 ~ 도착 + hospital_stay_min) 안에서 휴게를 쓸 수 있다. 기본 규칙이 아니라 시나리오에서만 켠다.
+병원 체류 중 휴게(2026-12-07 기관 인정): 인력 dict 에 break_in_hospital_wait=True 이면 병원 체류 구간
+(병원 도착 ~ 도착 + hospital_stay_min) 안에서 휴게를 쓸 수 있다. 집↔병원 이동 중에는 안 된다.
+planner.data.load_day 가 config simulation.break_rule.in_hospital_wait 를 보고 모든 인력에 붙인다.
 """
 from __future__ import annotations
 

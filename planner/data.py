@@ -288,6 +288,8 @@ def load_day(data_dir: str | Path, service_date: str,
         flexible_break = break_rule()[2]
     if flexible_break:
         workers = apply_break_window(workers)
+    if hospital_wait_break():
+        workers = [dict(w, break_in_hospital_wait=True) for w in workers]
     requests = [_request(r) for r in req.itertuples()]
     cards = [dict(c) for c in (extra_requests or []) if c.get("service_date") == service_date]
     if cards:
@@ -488,6 +490,14 @@ def break_rule() -> tuple[int, int, bool]:
     rule = ((yaml.safe_load(p.read_text(encoding="utf-8")) or {}).get("simulation") or {}).get("break_rule") or {}
     hm = lambda t: int(str(t)[:2]) * 60 + int(str(t)[3:5])  # noqa: E731
     return hm(rule.get("window_start", "12:00")), hm(rule.get("window_end", "14:00")), bool(rule.get("flexible", True))
+
+
+def hospital_wait_break() -> bool:
+    """config simulation.break_rule.in_hospital_wait — 병원 체류 중 휴게 인정(2026-12-07 기관 인정). 없으면 False."""
+    import yaml
+    p = Path(__file__).resolve().parent.parent / "config" / "region.yaml"
+    rule = ((yaml.safe_load(p.read_text(encoding="utf-8")) or {}).get("simulation") or {}).get("break_rule") or {}
+    return bool(rule.get("in_hospital_wait", False))
 
 
 def apply_break_window(workers: list[dict], window: tuple[int, int] | None = None) -> list[dict]:

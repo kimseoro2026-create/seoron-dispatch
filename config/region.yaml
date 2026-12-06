@@ -42,11 +42,13 @@ simulation:
     household_support: 12       # 가사 전담
   # 2026-12-05 근무 규정 변경: 휴게 30분(4시간 이상 근무 시). 가상 인력의 요일별 근무는 work_rules 시간표에서 고른다.
   shift: {start: "09:00", end: "18:00", break_start: "12:00", break_minutes: 30, max_work_minutes: 480}
-  # 근무 규정(2026-11-22 사용자 확인): 휴게는 12~14시 중 1시간. 병원 대기 중 쉬는 것은 진료 시간이 일정치 않아
-  # 휴게로 정해 둘 수 없다. 8시 출근은 아직 불가. 실험 시나리오의 휴게 시각은 이 창 안에서만 고른다.
+  # 근무 규정(2026-11-22 사용자 확인, 12-05 휴게 30분): 휴게는 12~14시 중 30분. 8시 출근은 아직 불가.
+  # 실험 시나리오의 휴게 시각은 이 창 안에서만 고른다.
+  # in_hospital_wait: 병원동행의 병원 체류(병원 도착 ~ 체류 끝) 중 휴게 인정(2026-12-07 기관 인정, 사용자 전달).
+  #   이동(집↔병원) 중 휴게는 안 된다. 휴게 30분이 체류 구간 안에 통째로 들어가야 한다.
   # flexible: true 면 엔진이 인력마다 창 안 휴게 시각을 고른다(2026-12-03, 화면 기본). 실험 도구는 비교를 위해 따로 정한다.
   # 휴게창은 근무시간과 겹치는 부분만 쓴다(오전 09~13시 근무 → 12:00~13:00 중 30분).
-  break_rule: {window_start: "12:00", window_end: "14:00", flexible: true}
+  break_rule: {window_start: "12:00", window_end: "14:00", flexible: true, in_hospital_wait: true}
   requests_per_day_mean: 60
   service_mix: {hospital_escort: 0.4, household_support: 0.6}
   escort_hospital_stay_minutes: [120, 240]   # 접수·대기·진료·수납·약국
