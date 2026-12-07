@@ -37,14 +37,21 @@ def test_no_strike_escapes_tilde_once():
     assert no_strike("물결 없음") == "물결 없음"
 
 
-@pytest.mark.parametrize("page,second", [("request_intake.py", "CSV 자료 불러오기"), ("people.py", "한 사람 일정 보기")])
+@pytest.mark.parametrize("page,second", [("request_intake.py", "CSV 자료 불러오기")])
 def test_combined_pages_switch_views(page, second):
     at = _app(page).run()
     assert not at.exception, [e.message for e in at.exception]
     assert len(at.title) == 1                      # 묶음 제목만(안쪽 화면 제목은 생략)
-    at.session_state[{"request_intake.py": "intake_view", "people.py": "people_view"}[page]] = second
+    at.session_state[{"request_intake.py": "intake_view"}[page]] = second
     at.run()
     assert not at.exception, [e.message for e in at.exception]
+
+
+def test_people_page_runs_as_one_screen():
+    at = _app("people.py").run()
+    assert not at.exception, [e.message for e in at.exception]
+    assert len(at.title) == 1 and at.title[0].value == "인력·근무"
+    assert [t.label for t in at.tabs] == ["기본 정보", "주간 근무", "날짜별 변경", "일정"]
 
 
 def test_main_menu_has_four_groups():

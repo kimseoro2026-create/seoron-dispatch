@@ -23,9 +23,8 @@ def test_workers_page_defaults_transit_and_rule_break(_temp_store):
     at = AppTest.from_file(str(ROOT / "app" / "workers.py"), default_timeout=120).run()
     assert not at.exception, [e.message for e in at.exception]
     table = at.dataframe[0].value
-    assert set(table["이동수단"]) == {"대중교통"}
     # 2026-12-05: 요일별 시간표·주 15시간 규정 — 가상 인력 모두 주 한도를 지킨다
-    assert set(table["주 한도"]) == {"지킴"}
-    assert all("(주 " in t for t in table["근무"])
-    assert at.multiselect[0].value == ["대중교통"]
-    assert not any("자동차 기준으로만" in c.value for c in at.caption)
+    assert set(table["상태"]) == {"활동"}
+    assert all(str(t).endswith("시간") for t in table["주 근무"])
+    assert set(table["월"]) <= {"", "오전", "오후", "종일"}
+    assert at.multiselect(key="tr_W01").value == ["대중교통"]

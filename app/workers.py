@@ -1,8 +1,11 @@
-"""인력·근무 (W04) — 인력별 수행 서비스·자격 유효기간·근무·휴게, 날짜별 휴무·근무 변경, 근무표 CSV 가져오기.
+"""인력·근무 (W04) — 요약 숫자 → 검색·필터 → 인력 표(주간 근무 색 칸) → 고른 사람 카드(기본 정보·주간 근무·날짜별 변경·일정).
 
 PRD FR-16(인력 ID·수행 서비스·자격 유효기간·이동수단·권역·근무·휴게), FR-17(근무표 가져오기·변경분,
 동행 가능을 가사 가능으로 자동 확장 금지). 검수: 자격 만료·근무시간 밖 요청은 후보 제외(planner.data.apply_worker_settings).
-협약기관(FR-18·19)은 후속 단계라 없다. 바뀐 설정이 이미 확정된 일정과 맞지 않으면 조용히 바꾸지 않고 보여준다.
+바뀐 설정이 이미 확정된 일정과 맞지 않으면 조용히 바꾸지 않고 보여준다.
+
+2026-12-07 화면 개편(UX만, 계산·저장 방식은 그대로): 설명 글을 줄이고 ⓘ 도움말로 옮김, 처리자는 위에서 한 번만,
+근무표 CSV는 '근무표 가져오기' 창으로, '한 사람 일정 보기'는 사람 카드의 '일정' 탭으로. 이름은 화면용 가상 이름(app/_names.py).
 """
 from __future__ import annotations
 
@@ -17,8 +20,11 @@ if str(ROOT) not in sys.path:
 import pandas as pd
 import streamlit as st
 
+from app._names import label as name_label
+from app._ui import kpi_cards
 from intake.import_csv import file_hash
 from intake.import_shifts import convert_shift_rows, parse_shifts_csv
+from planner import work_rules as wr
 from store import Store
 from store.impact import confirmed_conflicts
 
@@ -27,23 +33,16 @@ SAMPLE = ROOT / "fixtures" / "import" / "sample_shifts.csv"
 SKILL_KO = {"hospital_escort": "병원동행", "household_support": "가사지원"}
 TRANSPORT = ["대중교통", "자동차", "도보"]
 OFF = "쉼"
-DAY_CHOICES = ["휴무", "오전", "오후", "종일", "단축종일", "직접 입력"]
+DAY_CHOICES = ["휴무", "오전", "오후", "종일", "직접 입력"]
+DAYS = range(5)                     # 월~금
+EXPIRY_SOON_DAYS = 30
+ACTOR_KEY = "people_actor"
+SEL_KEY = "sel_worker"
 
 store = Store()
 
-if not globals().get("EMBEDDED"):
-    st.title("인력·근무")
-st.caption("인력이 맡을 수 있는 서비스, 자격 유효기간, 요일별 근무를 관리합니다. 바꾼 값은 다음 계산부터 쓰입니다. "
-           "이미 확정된 일정과 맞지 않게 되면 아래에 알려 드리고, 확정 일정은 자동으로 바꾸지 않습니다.")
-from planner import work_rules as wr  # noqa: E402
 
-st.info((f"근무 규정: 요일마다 {', '.join(wr.slot_label(k) for k in wr.SLOT_ORDER)} 중 하나를 고르거나 쉽니다. "
-        f"{wr.break_after_minutes() // 60}시간 이상 근무하는 날은 휴게 {wr.rule_break_minutes()}분, "
-        f"종일({wr.long_break_after_minutes() // 60}시간)은 {wr.long_break_minutes()}분"
-        f"(12~14시 중 근무와 겹치는 시간 안에서 계산이 고름). 주 근무는 휴게 제외 {wr.weekly_max_minutes() // 60}시간 이하입니다.")
-        .replace("~", r"\~"))     # 마크다운이 ~ 를 취소선으로 읽지 않게
-
-
+# ── 작은 도우미 ──────────────────────────────────────────────────────────
 def _hhmm(m) -> str:
     return "" if m is None else f"{int(m) // 60:02d}:{int(m) % 60:02d}"
 
@@ -54,6 +53,10 @@ def _t(m: int) -> dt.time:
 
 def _mins(t: dt.time) -> int:
     return t.hour * 60 + t.minute
+
+
+def _hours(m: int) -> str:
+    return f"{m // 60}시간" + (f" {m % 60}분" if m % 60 else "")
 
 
 @st.cache_data(show_spinner=False)
@@ -82,22 +85,39 @@ def _profile_of(row, profiles: dict) -> dict:
     return out
 
 
+def _week_of(p: dict) -> dict[int, str]:
+    """요일 → 시간표 이름. 예전 설정(한 가지 근무 + 요일)은 시간표와 같으면 그 이름, 아니면 시각으로."""
+    if p.get("week_slots"):
+        return wr.normalize_week(p["week_slots"])
+    same = next((k for k, v in wr.slots().items() if v == (p["shift_start_min"], p["shift_end_min"])), None)
+    name = same or f"{_hhmm(p['shift_start_min'])}~{_hhmm(p['shift_end_min'])}"
+    return {int(d): name for d in (p.get("weekdays") or range(5))}
+
+
+def _week_base(p: dict) -> dict[int, int]:
+    return wr.day_minutes_by_weekday(p)
+
+
 def _break_text(start, minutes, s_start, s_end) -> str:
     from planner.breaks import setting_label
     return setting_label(int(start), int(minutes), int(s_start), int(s_end))
 
 
-def _work_text(p: dict) -> str:
-    """요일별 근무를 한 줄로. 예전 설정(한 가지 근무 + 요일)도 보여준다."""
-    if p.get("week_slots"):
-        return wr.week_text(p["week_slots"])
-    days = ", ".join(wr.WEEKDAY_KO[d] for d in p["weekdays"]) if p.get("weekdays") else "평일 매일"
-    return (f"{_hhmm(p['shift_start_min'])}~{_hhmm(p['shift_end_min'])} · {days} "
-            f"(주 {wr.profile_week_minutes(p) // 60}시간)")
+def _expiring(p: dict, today: dt.date) -> list[str]:
+    """자격 기한이 지났거나 곧 끝나는 서비스 이름."""
+    out = []
+    for s in p["skills"]:
+        if s.get("valid_to") and dt.date.fromisoformat(s["valid_to"]) <= today + dt.timedelta(days=EXPIRY_SOON_DAYS):
+            out.append(SKILL_KO.get(s["code"], s["code"]))
+    return out
 
 
-def _week_base(p: dict) -> dict[int, int]:
-    return wr.day_minutes_by_weekday(p)
+def _actor() -> str | None:
+    a = (st.session_state.get(ACTOR_KEY) or "").strip()
+    if not a:
+        st.error("위쪽 '담당자'에 이름을 넣어 주세요.")
+        return None
+    return a
 
 
 def _show_conflicts(dates: list[str]) -> None:
@@ -105,14 +125,12 @@ def _show_conflicts(dates: list[str]) -> None:
         return
     bad = confirmed_conflicts(store, DATA, dates)
     if bad:
-        st.warning(f"바뀐 조건과 맞지 않는 확정 일정이 {len(bad)}건 있습니다. 자동으로 바꾸지 않았습니다. "
-                   "'취소·지연 대응' 또는 '배정·승인'의 확정 해제로 처리해 주세요.")
+        st.warning(f"바뀐 조건과 맞지 않는 확정 일정 {len(bad)}건이 있어요. '취소·지연 대응'에서 처리해 주세요.")
         st.dataframe(pd.DataFrame([{"날짜": b["service_date"], "요청": b["request_id"], "인력": b["worker_id"],
                                     "내용": b["message"]} for b in bad]), hide_index=True, width="stretch")
-    else:
-        st.caption("이미 확정된 일정은 바뀐 조건에서도 규칙을 지킵니다.")
 
 
+# ── 자료 ─────────────────────────────────────────────────────────────────
 profiles = store.worker_profiles()
 registered = {w["worker_id"]: w for w in store.registered_workers()}   # 지원자 리스트에서 승인해 등록한 인력
 base = _base_workers()
@@ -122,178 +140,314 @@ if registered:
         **{k: w["base"][k] for k in ("shift_start_min", "shift_end_min", "break_start_min", "break_minutes",
                                      "max_work_minutes")}} for wid, w in registered.items()
         if wid not in set(base["worker_id"])])], ignore_index=True)
+rows_by_id = {r.worker_id: r for r in base.itertuples()}
+prof = {wid: _profile_of(r, profiles) for wid, r in rows_by_id.items()}
 
-# ── 인력 목록 ────────────────────────────────────────────────────────────
-st.subheader("인력 목록")
-rows = []
-for r in base.itertuples():
-    p = _profile_of(r, profiles)
-    rows.append({
-        "인력": r.worker_id,
-        "수행 서비스(자격 기한)": ", ".join(SKILL_KO.get(s["code"], s["code"]) + (f"(~{s['valid_to']})" if s.get("valid_to") else "")
-                                    for s in p["skills"]) or "-",
-        "근무": _work_text(p),
-        "주 한도": ("넘음" if p.get("active", True) and wr.profile_week_minutes(p) > wr.weekly_max_minutes()
-                  else "지킴"),
-        "하루 최대(분)": p["max_work_minutes"],
-        "상태": "활동" if p.get("active", True) else "중지",
-        "이동수단": ", ".join(p.get("transport_modes") or []),
-        "권역": p.get("region") or "",
-        "설정": (f"지원자 등록({registered[r.worker_id]['name']} · {registered[r.worker_id]['dong']})"
-                 if r.worker_id in registered else
-                 f"변경됨({profiles[r.worker_id]['_actor']})" if r.worker_id in profiles else "기본 자료"),
-    })
-st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
-n_over = sum(r["주 한도"] == "넘음" for r in rows)
-if n_over:
-    st.warning(f"주 {wr.weekly_max_minutes() // 60}시간을 넘는 근무로 설정된 인력이 {n_over}명 있습니다. "
-               "아래 '인력 설정 고치기'에서 요일별 근무를 줄여 주세요.")
-st.caption("배정 계산은 인력 모두 대중교통으로 다닌다고 보고 이동시간을 잡습니다(근무 중 어르신 댁 사이 이동, 출근 이동은 넣지 않음). "
-           "표의 이동수단·권역은 기록용이라 계산에 쓰지 않습니다. "
-           "출발지는 이동시간 자료와 묶여 있어 여기서 바꾸지 않습니다.")
 
-# ── 인력 한 명 고치기 ────────────────────────────────────────────────────
-st.subheader("인력 설정 고치기")
-wid = st.selectbox("인력", list(base["worker_id"]), key="edit_worker")
-row = next(r for r in base.itertuples() if r.worker_id == wid)
-p = _profile_of(row, profiles)
-have = {s["code"]: s for s in p["skills"]}
-with st.form(f"worker_form_{wid}"):
-    st.markdown("**수행 서비스와 자격 기한** — 체크한 서비스만 맡깁니다(동행 가능을 가사 가능으로 넓히지 않습니다).")
-    new_skills = []
-    for code, label in SKILL_KO.items():
-        c1, c2, c3 = st.columns([1, 1, 1])
-        on = c1.checkbox(label, value=code in have, key=f"sk_{wid}_{code}")
-        limited = c2.checkbox("기한 있음", value=bool(have.get(code, {}).get("valid_to")), key=f"lim_{wid}_{code}")
-        vt = have.get(code, {}).get("valid_to")
-        until = c3.date_input("자격 기한(이날까지)", value=dt.date.fromisoformat(vt) if vt else dt.date(2026, 12, 31),
-                              key=f"until_{wid}_{code}")
-        if on:
-            new_skills.append({"code": code, "valid_to": until.isoformat() if limited else None})
-    st.markdown("**요일별 근무** — 쉬는 요일은 '쉼'. 휴게는 규정대로 자동으로 넣습니다.")
-    cur_week = wr.normalize_week(p.get("week_slots")) if p.get("week_slots") else {}
-    if not cur_week:      # 예전 설정: 근무가 시간표와 같으면 그 이름으로 채우고, 아니면 비워 두어 다시 고르게
-        same = next((k for k, v in wr.slots().items() if v == (p["shift_start_min"], p["shift_end_min"])), None)
-        cur_week = {int(d): same for d in (p.get("weekdays") or range(5))} if same else {}
-    day_cols = st.columns(5)
-    picks = {}
-    for d in range(5):
-        opts = [OFF, *wr.SLOT_ORDER]
-        picks[d] = day_cols[d].selectbox(wr.WEEKDAY_KO[d], opts, index=opts.index(cur_week.get(d) or OFF),
-                                         key=f"wk_{wid}_{d}")
-    c5, c6, c7 = st.columns(3)
-    max_work = c5.number_input("하루 최대 근무(분)", min_value=60, max_value=720, value=int(p["max_work_minutes"]), step=30)
-    transport = c6.multiselect("이동수단(기록용, 계산은 대중교통)", TRANSPORT, default=[t for t in p.get("transport_modes") or [] if t in TRANSPORT])
-    region = c7.text_input("권역(기록용)", value=p.get("region") or "")
-    active = st.checkbox("활동 중", value=p.get("active", True), help="끄면 모든 날짜의 배정 후보에서 빠집니다.")
-    actor = st.text_input("처리자", placeholder="담당자 이름")
-    submitted = st.form_submit_button("저장", type="primary")
-if submitted:
-    week = {str(d): v for d, v in picks.items() if v != OFF}
-    first = wr.slot_shift(next(iter(week.values()))) if week else wr.slot_shift("종일")
-    new = {"skills": new_skills, **first, "max_work_minutes": int(max_work),
-           "active": active, "transport_modes": transport, "region": region.strip(),
-           "weekdays": sorted(int(d) for d in week), "week_slots": week,
-           **{k: p[k] for k in ("name", "applicant_id") if p.get(k) is not None}}
-    try:
-        if active and not week:
-            raise ValueError("활동 중인 인력은 근무 요일이 하루 이상 있어야 합니다")
-        store.save_worker_profile(wid, new, actor=actor.strip())
-    except ValueError as e:
-        st.error(str(e))
+def _name(wid: str) -> str:
+    return name_label(wid, (registered.get(wid) or {}).get("name") or prof[wid].get("name"))
+
+
+today = dt.date.today()
+week_max = wr.weekly_max_minutes()
+
+
+# ── 근무표 가져오기 창 ───────────────────────────────────────────────────
+def _close_import():
+    st.session_state["import_open"] = False
+
+
+@st.dialog("근무표 가져오기", width="large", on_dismiss=_close_import)
+def _import_dialog():
+    st.caption("CSV 열: worker_external_id, date, start_time, end_time, break_start, break_end · 시작·끝이 비면 휴무")
+    src = st.radio("가져올 방법", ["CSV 파일 올리기", "예시 근무표"], horizontal=True, key="shift_src",
+                   label_visibility="collapsed")
+    data, fname = None, None
+    if src == "CSV 파일 올리기":
+        up = st.file_uploader("근무표 CSV", type=["csv"], key="shift_up", label_visibility="collapsed")
+        if up is not None:
+            data, fname = up.getvalue(), up.name
     else:
-        st.success(f"{wid} 설정을 저장했습니다: {wr.week_text(week) if week else '근무 요일 없음'}. 다음 계산부터 쓰입니다.")
-        _show_conflicts(store.confirmed_dates(wid))
-
-# ── 날짜별 휴무·근무 변경 ────────────────────────────────────────────────
-st.subheader("날짜별 휴무·근무 변경")
-dates = _dates()
-d1, d2 = st.columns(2)
-s_date = d1.selectbox("날짜", dates, key="shift_date")
-s_wid = d2.selectbox("인력", list(base["worker_id"]), key="shift_worker")
-sp = _profile_of(next(r for r in base.itertuples() if r.worker_id == s_wid), profiles)
-with st.form(f"shift_form_{s_date}_{s_wid}"):
-    cur = store.day_shifts(s_date).get(s_wid) or {}
-    choice = st.selectbox("이날 근무", DAY_CHOICES, key=f"dc_{s_date}_{s_wid}",
-                          help="기본 시간표가 아닌 시각에 일하면 '직접 입력'. 휴게는 규정대로 넣고, 그 주 합계도 검사합니다.")
-    c1, c2 = st.columns(2)
-    ds = c1.time_input("근무 시작(직접 입력일 때)", value=_t(cur.get("start_min", sp["shift_start_min"])), step=600)
-    de = c2.time_input("근무 끝(직접 입력일 때)", value=_t(cur.get("end_min", sp["shift_end_min"])), step=600)
-    s_actor = st.text_input("처리자", placeholder="담당자 이름", key="shift_actor")
-    s_sub = st.form_submit_button("이날 근무 저장")
-if s_sub:
-    row_in = {"worker_id": s_wid, "service_date": s_date, "off": choice == "휴무"}
-    if choice in wr.SLOT_ORDER:
-        sh = wr.slot_shift(choice)
-        row_in.update(start_min=sh["shift_start_min"], end_min=sh["shift_end_min"],
-                      break_start_min=sh["break_start_min"], break_minutes=sh["break_minutes"])
-    elif choice == "직접 입력":
-        a, b = _mins(ds), _mins(de)
-        bm = wr.required_break(a, b)
-        row_in.update(start_min=a, end_min=b, break_start_min=wr.default_break_start(a, b, bm), break_minutes=bm)
-    try:
-        sm = store.upsert_shifts([row_in], actor=s_actor.strip(), source="화면", week_base={s_wid: _week_base(sp)})
-    except ValueError as e:
-        st.error(str(e))
-    else:
-        st.success(f"저장했습니다(새로 {sm['new']}건, 변경 {sm['changed']}건, 같음 {sm['unchanged']}건).")
-        _show_conflicts([s_date])
-
-shifts = store.all_shifts()
-if shifts:
-    st.dataframe(pd.DataFrame([{
-        "날짜": x["service_date"], "인력": x["worker_id"],
-        "근무": "휴무" if x["off"] else f"{_hhmm(x['start_min'])}~{_hhmm(x['end_min'])}",
-        "휴게": "" if x["off"] else _break_text(x["break_start_min"], x["break_minutes"], x["start_min"], x["end_min"]),
-        "출처": x["source"], "처리자": x["actor"],
-    } for x in shifts]), hide_index=True, width="stretch")
-    with st.expander("날짜별 근무 지우기(기본 근무로 되돌림)"):
-        pick = st.selectbox("지울 항목", [f"{x['service_date']} {x['worker_id']}" for x in shifts], key="del_shift")
-        del_actor = st.text_input("처리자", key="del_actor", placeholder="담당자 이름")
-        if st.button("지우기"):
-            if not del_actor.strip():
-                st.error("처리자를 입력해 주세요.")
-            else:
-                dd, ww = pick.split(" ")
-                store.delete_shift(ww, dd, actor=del_actor.strip())
-                st.rerun()
-
-# ── 근무표 CSV ───────────────────────────────────────────────────────────
-st.subheader("근무표 CSV 가져오기")
-st.caption("열: worker_external_id, date, start_time, end_time, break_start, break_end. 시작·끝을 비우면 그날 휴무입니다. "
-           "같은 날짜·인력은 새 값으로 바뀌고, 바뀐 건수를 보여줍니다. 자격은 근무표로 바꾸지 않습니다.")
-src = st.radio("가져올 방법", ["CSV 파일 올리기", "예시 근무표(가상)"], horizontal=True, key="shift_src")
-data, fname = None, None
-if src == "CSV 파일 올리기":
-    up = st.file_uploader("근무표 CSV (UTF-8)", type=["csv"], key="shift_up")
-    if up is not None:
-        data, fname = up.getvalue(), up.name
-else:
-    data, fname = SAMPLE.read_bytes(), SAMPLE.name
-if data is not None:
+        data, fname = SAMPLE.read_bytes(), SAMPLE.name
+    if data is None:
+        return
     parsed = parse_shifts_csv(data, fname)
     if parsed.error:
         st.error(parsed.error)
-    else:
-        res = convert_shift_rows(parsed.rows, DATA)
-        ok = [r.row for r in res if r.row]
-        st.dataframe(pd.DataFrame([{
-            "줄": r.line, "결과": "오류" if r.errors else "정상",
-            "인력": r.row["worker_id"] if r.row else "", "날짜": r.row["service_date"] if r.row else "",
-            "근무": ("휴무" if r.row["off"] else f"{_hhmm(r.row['start_min'])}~{_hhmm(r.row['end_min'])}") if r.row else "",
-            "내용": " / ".join(r.errors),
-        } for r in res]), hide_index=True, width="stretch")
-        c_actor = st.text_input("처리자", key="csv_shift_actor", placeholder="담당자 이름")
-        if st.button("정상 행 가져오기", disabled=not ok, key=f"apply_shifts_{file_hash(data)[:8]}"):
-            if not c_actor.strip():
-                st.error("처리자를 입력해 주세요.")
-            else:
+        return
+    res = convert_shift_rows(parsed.rows, DATA)
+    ok = [r.row for r in res if r.row]
+    st.dataframe(pd.DataFrame([{
+        "줄": r.line, "결과": "오류" if r.errors else "정상",
+        "인력": _name(r.row["worker_id"]) if r.row and r.row["worker_id"] in prof else (r.row["worker_id"] if r.row else ""),
+        "날짜": r.row["service_date"] if r.row else "",
+        "근무": ("휴무" if r.row["off"] else f"{_hhmm(r.row['start_min'])}~{_hhmm(r.row['end_min'])}") if r.row else "",
+        "내용": " / ".join(r.errors),
+    } for r in res]), hide_index=True, width="stretch")
+    if st.button(f"정상 {len(ok)}행 가져오기", type="primary", disabled=not ok,
+                 key=f"apply_shifts_{file_hash(data)[:8]}"):
+        actor = _actor()
+        if not actor:
+            return
+        try:
+            wb = {wid: _week_base(p) for wid, p in prof.items()}
+            sm = store.upsert_shifts(ok, actor=actor, source=f"CSV {fname}", week_base=wb)
+        except ValueError as e:
+            st.error(f"가져오지 않았어요: {e}")
+            return
+        st.success(f"가져왔어요: 새로 {sm['new']}건, 변경 {sm['changed']}건, 같음 {sm['unchanged']}건 · "
+                   f"오류 {len(res) - len(ok)}행 제외")
+        _show_conflicts(sorted({r["service_date"] for r in ok}))
+
+
+# ── 머리줄: 제목 · 담당자 · 근무표 가져오기 · 근무 규정 ──────────────────
+h1, h2, h3, h4 = st.columns([3, 1.8, 1.8, 1.5], vertical_alignment="bottom")
+if not globals().get("EMBEDDED"):
+    h1.title("인력·근무")
+h2.text_input("담당자", key=ACTOR_KEY, placeholder="담당자 이름")
+if h3.button("근무표 가져오기", icon=":material/upload_file:", width="stretch"):
+    st.session_state["import_open"] = True
+if st.session_state.get("import_open"):      # 창 안에서 고른 값으로 다시 그려도 창이 열린 채 남게
+    _import_dialog()
+with h4.popover("근무 규정", icon=":material/info:", width="stretch"):
+    st.markdown("\n".join([
+        *(f"- {wr.slot_label(k)}" for k in wr.SLOT_ORDER),
+        f"- {wr.break_after_minutes() // 60}시간 이상 근무하면 휴게 {wr.rule_break_minutes()}분 (12\\~14시 중 자동)",
+        f"- 주 근무는 휴게 포함 {week_max // 60}시간 이하",
+        "- 이동시간은 모두 대중교통 기준으로 계산",
+    ]))
+
+# ── 요약 숫자 ────────────────────────────────────────────────────────────
+active_ids = [w for w, p in prof.items() if p.get("active", True)]
+wd = today.weekday()
+working_today = [w for w in active_ids if wd in _week_of(prof[w])] if wd < 5 else []
+escort_ok = [w for w in active_ids if any(s["code"] == "hospital_escort" for s in prof[w]["skills"])]
+over = {w for w in active_ids if wr.profile_week_minutes(prof[w]) > week_max}
+expiring = {w: _expiring(prof[w], today) for w in active_ids if _expiring(prof[w], today)}
+need_check = over | set(expiring)
+kpi_cards([
+    {"tag": "인력", "tone": "blue", "icon": "group", "value": len(active_ids), "unit": "명", "label": "활동 중",
+     "sub": f"전체 {len(prof)}명"},
+    {"tag": "오늘", "tone": "teal", "icon": "event_available", "value": len(working_today), "unit": "명",
+     "label": f"오늘({wr.WEEKDAY_KO[wd]}) 근무"},
+    {"tag": "서비스", "tone": "gray", "icon": "local_hospital", "value": len(escort_ok), "unit": "명",
+     "label": "병원동행 가능"},
+    {"tag": "확인", "tone": "red" if need_check else "gray", "icon": "error", "value": len(need_check), "unit": "명",
+     "label": "확인 필요", "sub": "주 한도 · 자격 기한"},
+])
+
+# ── 검색·필터 ────────────────────────────────────────────────────────────
+f1, f2, f3 = st.columns([3, 2, 2], vertical_alignment="bottom")
+q = f1.text_input("검색", placeholder="이름 또는 ID로 찾기", label_visibility="collapsed", key="people_q")
+svc = f2.segmented_control("서비스", ["전체", "병원동행", "가사지원"], default="전체", key="people_svc",
+                           label_visibility="collapsed") or "전체"
+stat = f3.segmented_control("상태", ["전체", "활동", "중지", "확인 필요"], default="전체", key="people_stat",
+                            label_visibility="collapsed") or "전체"
+
+shown = []
+for wid, p in prof.items():
+    skills = [SKILL_KO.get(s["code"], s["code"]) for s in p["skills"]]
+    act = p.get("active", True)
+    if q and q.strip().lower() not in _name(wid).lower():
+        continue
+    if svc != "전체" and svc not in skills:
+        continue
+    if (stat == "활동" and not act) or (stat == "중지" and act) or (stat == "확인 필요" and wid not in need_check):
+        continue
+    week = _week_of(p)
+    status = "중지" if not act else ("주 한도 넘음" if wid in over else ("자격 만료 임박" if wid in expiring else "활동"))
+    shown.append({"id": wid, "인력": _name(wid), "서비스": " · ".join(skills) or "-",
+                  **{wr.WEEKDAY_KO[d]: week.get(d, "") for d in DAYS},
+                  "주 근무": _hours(wr.profile_week_minutes(p)), "상태": status})
+
+# ── 인력 표 ──────────────────────────────────────────────────────────────
+CELL = {"오전": "background-color:#d9f2e8;color:#085041", "오후": "background-color:#dbe9f8;color:#0c447c",
+        "종일": "background-color:#0f6e56;color:#ffffff"}
+STATUS = {"중지": "color:#8a919e", "주 한도 넘음": "color:#a32d2d;font-weight:600",
+          "자격 만료 임박": "color:#a35a00;font-weight:600", "활동": "color:#0f6e56"}
+if not shown:
+    st.info("조건에 맞는 인력이 없어요.")
+    st.stop()
+table = pd.DataFrame(shown)
+day_cols = [wr.WEEKDAY_KO[d] for d in DAYS]
+styled = (table.drop(columns=["id"]).style
+          .map(lambda v: CELL.get(v, "color:#b8bec8") if v else "", subset=day_cols)
+          .map(lambda v: STATUS.get(v, ""), subset=["상태"]))
+event = st.dataframe(
+    styled, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row", key="people_table",
+    height=(len(table) + 1) * 35 + 3,
+    column_config={"인력": st.column_config.TextColumn(width="medium"),
+                   **{c: st.column_config.TextColumn(width="small") for c in day_cols},
+                   "주 근무": st.column_config.TextColumn(width="small")},
+)
+picked = (event.selection.rows if event is not None and hasattr(event, "selection") else []) or []
+if picked:
+    st.session_state[SEL_KEY] = table.iloc[picked[0]]["id"]
+wid = st.session_state.get(SEL_KEY)
+if wid not in prof:
+    wid = table.iloc[0]["id"]
+p = prof[wid]
+st.caption("표에서 사람을 누르면 아래에서 자세히 보고 고칠 수 있어요.")
+
+# ── 고른 사람 카드 ───────────────────────────────────────────────────────
+with st.container(border=True):
+    st.subheader(_name(wid))
+    badges = [("활동 중", "green") if p.get("active", True) else ("중지", "gray")]
+    if wid in over:
+        badges.append(("주 한도 넘음", "red"))
+    if wid in expiring:
+        badges.append((f"자격 만료 임박: {', '.join(expiring[wid])}", "orange"))
+    if wid in registered:
+        badges.append(("지원자 등록", "blue"))
+    st.markdown(" ".join(f":{color}-badge[{text}]" for text, color in badges))
+    t_info, t_week, t_day, t_sched = st.tabs(["기본 정보", "주간 근무", "날짜별 변경", "일정"])
+
+    def _save(new_fields: dict, week: dict[str, str]) -> None:
+        """기본 정보·주간 근무 저장. 저장 형식은 개편 전과 같다."""
+        actor = _actor()
+        if not actor:
+            return
+        first = wr.slot_shift(next(iter(week.values()))) if week else wr.slot_shift("종일")
+        new = {"skills": p["skills"], "max_work_minutes": int(p["max_work_minutes"]), "active": p.get("active", True),
+               "transport_modes": p.get("transport_modes") or [], "region": p.get("region") or "",
+               **new_fields, **first, "weekdays": sorted(int(d) for d in week), "week_slots": week,
+               **{k: p[k] for k in ("name", "applicant_id") if p.get(k) is not None}}
+        try:
+            if new["active"] and not week:
+                raise ValueError("활동 중인 인력은 근무 요일이 하루 이상 있어야 해요")
+            store.save_worker_profile(wid, new, actor=actor)
+        except ValueError as e:
+            st.error(str(e))
+        else:
+            st.success("저장했어요. 다음 배정 계산부터 반영돼요.")
+            _show_conflicts(store.confirmed_dates(wid))
+
+    cur_week = {str(d): v for d, v in _week_of(p).items() if v in wr.slots()}
+
+    # 기본 정보
+    with t_info:
+        have = {s["code"]: s for s in p["skills"]}
+        st.markdown("**맡는 서비스**")
+        new_skills = []
+        for code, lbl in SKILL_KO.items():
+            a, b, c = st.columns([1.2, 1, 1.6], vertical_alignment="center")
+            on = a.checkbox(lbl, value=code in have, key=f"sk_{wid}_{code}")
+            vt = have.get(code, {}).get("valid_to")
+            limited = b.toggle("자격 기한", value=bool(vt), key=f"lim_{wid}_{code}", disabled=not on)
+            until = None
+            if on and limited:
+                until = c.date_input("기한", value=dt.date.fromisoformat(vt) if vt else dt.date(2026, 12, 31),
+                                     key=f"until_{wid}_{code}", label_visibility="collapsed", format="YYYY.MM.DD")
+            if on:
+                new_skills.append({"code": code, "valid_to": until.isoformat() if until else None})
+        st.divider()
+        a, b, c = st.columns(3)
+        max_h = a.number_input("하루 최대 근무(시간)", min_value=1.0, max_value=12.0, step=0.5,
+                               value=float(int(p["max_work_minutes"]) / 60), key=f"max_{wid}", format="%.1f")
+        transport = b.multiselect("이동수단", TRANSPORT, key=f"tr_{wid}",
+                                  default=[t for t in p.get("transport_modes") or [] if t in TRANSPORT],
+                                  help="기록용이에요. 이동시간은 대중교통 기준으로 계산해요.")
+        region = c.text_input("권역", value=p.get("region") or "", key=f"rg_{wid}", help="기록용이에요.")
+        active = st.toggle("활동 중", value=p.get("active", True), key=f"act_{wid}",
+                           help="끄면 모든 날짜의 배정 후보에서 빠져요.")
+        if st.button("저장", type="primary", key=f"save_info_{wid}"):
+            _save({"skills": new_skills, "max_work_minutes": int(round(max_h * 60)), "active": active,
+                   "transport_modes": transport, "region": region.strip()}, cur_week)
+
+    # 주간 근무
+    with t_week:
+        picks = {}
+        for d in DAYS:
+            a, b = st.columns([0.4, 5], vertical_alignment="center")
+            a.markdown(f"**{wr.WEEKDAY_KO[d]}**")
+            picks[d] = b.segmented_control(wr.WEEKDAY_KO[d], [OFF, *wr.SLOT_ORDER], key=f"wk_{wid}_{d}",
+                                           default=cur_week.get(str(d), OFF), label_visibility="collapsed") or OFF
+        week = {str(d): v for d, v in picks.items() if v != OFF}
+        total = wr.week_minutes(week)
+        st.markdown(f"주 합계 **{_hours(total)}** / 최대 {week_max // 60}시간 "
+                    + ("" if total <= week_max else ":red-badge[넘음]"))
+        if st.button("근무 저장", type="primary", key=f"save_week_{wid}"):
+            _save({}, week)
+
+    # 날짜별 변경
+    with t_day:
+        dates = _dates()
+        a, b = st.columns(2)
+        s_date = a.selectbox("날짜", dates, key=f"shift_date_{wid}")
+        cur = store.day_shifts(s_date).get(wid) or {}
+        choice = b.selectbox("이날 근무", DAY_CHOICES, key=f"dc_{wid}_{s_date}")
+        ds = de = None
+        if choice == "직접 입력":
+            a2, b2 = st.columns(2)
+            ds = a2.time_input("시작", value=_t(cur.get("start_min", p["shift_start_min"])), step=600,
+                               key=f"ds_{wid}_{s_date}")
+            de = b2.time_input("끝", value=_t(cur.get("end_min", p["shift_end_min"])), step=600,
+                               key=f"de_{wid}_{s_date}")
+        if st.button("이날 근무 저장", type="primary", key=f"save_day_{wid}"):
+            actor = _actor()
+            if actor:
+                row_in = {"worker_id": wid, "service_date": s_date, "off": choice == "휴무"}
+                if choice in wr.SLOT_ORDER:
+                    sh = wr.slot_shift(choice)
+                    row_in.update(start_min=sh["shift_start_min"], end_min=sh["shift_end_min"],
+                                  break_start_min=sh["break_start_min"], break_minutes=sh["break_minutes"])
+                elif choice == "직접 입력":
+                    s0, e0 = _mins(ds), _mins(de)
+                    bm = wr.required_break(s0, e0)
+                    row_in.update(start_min=s0, end_min=e0, break_start_min=wr.default_break_start(s0, e0, bm),
+                                  break_minutes=bm)
                 try:
-                    wb = {r.worker_id: _week_base(_profile_of(r, profiles)) for r in base.itertuples()}
-                    sm = store.upsert_shifts(ok, actor=c_actor.strip(), source=f"CSV {fname}", week_base=wb)
+                    store.upsert_shifts([row_in], actor=actor, source="화면", week_base={wid: _week_base(p)})
                 except ValueError as e:
-                    st.error(f"가져오지 않았습니다: {e}")
-                    st.stop()
-                st.success(f"근무 {len(ok)}행: 새로 {sm['new']}건, 변경 {sm['changed']}건, 같음 {sm['unchanged']}건. "
-                           f"오류 {len(res) - len(ok)}행은 가져오지 않았습니다.")
-                _show_conflicts(sorted({r["service_date"] for r in ok}))
+                    st.error(str(e))
+                else:
+                    st.success(f"{s_date} 근무를 저장했어요.")
+                    _show_conflicts([s_date])
+        mine = [x for x in store.all_shifts() if x["worker_id"] == wid]
+        if mine:
+            st.markdown("**바뀐 날짜**")
+            st.dataframe(pd.DataFrame([{
+                "날짜": x["service_date"],
+                "근무": "휴무" if x["off"] else f"{_hhmm(x['start_min'])}~{_hhmm(x['end_min'])}",
+                "휴게": "" if x["off"] else _break_text(x["break_start_min"], x["break_minutes"], x["start_min"], x["end_min"]),
+                "처리자": x["actor"],
+            } for x in mine]), hide_index=True, width="stretch")
+            a, b = st.columns([3, 1], vertical_alignment="bottom")
+            pick = a.selectbox("되돌릴 날짜", [x["service_date"] for x in mine], key=f"del_{wid}")
+            if b.button("기본 근무로 되돌리기", key=f"del_btn_{wid}", width="stretch"):
+                actor = _actor()
+                if actor:
+                    store.delete_shift(wid, pick, actor=actor)
+                    st.rerun()
+
+    # 일정(확정된 것만)
+    with t_sched:
+        conf_dates = [d for d in store.confirmed_dates() if any(c["worker_id"] == wid for c in store.confirmed(d))]
+        if not conf_dates:
+            st.info("아직 확정된 일정이 없어요. '배정·승인'에서 승인하면 여기에 보여요.")
+        else:
+            from planner.baseline import _occupancy
+            from planner.breaks import label as break_label
+            from planner.data import load_day
+
+            sd = st.selectbox("날짜", conf_dates, key=f"sched_date_{wid}")
+            inst = load_day(DATA, sd, **store.day_inputs(sd))
+            by_id = {r["request_id"]: r for r in inst.requests}
+            wk = next((w for w in inst.workers if w["worker_id"] == wid), None)
+            if wk is not None:
+                st.caption(f"근무 {_hhmm(wk['shift_start_min'])}~{_hhmm(wk['shift_end_min'])} · 휴게 {break_label(wk)}")
+            svc_ko = {"hospital_escort": "병원동행", "household_support": "가사지원"}
+            out, missing = [], []
+            for j in sorted((c for c in store.confirmed(sd) if c["worker_id"] == wid), key=lambda c: c["arrive_min"]):
+                r = by_id.get(j["request_id"])
+                if r is None:
+                    missing.append(j["request_id"])
+                    continue
+                end, _ = _occupancy(r, inst.travel, int(j["arrive_min"]))
+                out.append({"시간": f"{_hhmm(j['arrive_min'])}~{_hhmm(end) if end is not None else '?'}",
+                            "서비스": svc_ko.get(r["service_type"], r["service_type"]),
+                            "어르신": r["beneficiary_id"],
+                            "병원 예약": _hhmm(r.get("appointment_min")) if r["service_type"] == "hospital_escort" else ""})
+            st.dataframe(pd.DataFrame(out), hide_index=True, width="stretch")
+            if missing:
+                st.warning("요청 목록에 없는 확정 일정이 있어요(취소·변경 확인): " + ", ".join(missing))

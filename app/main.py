@@ -6,7 +6,7 @@ Streamlit Cloud 의 Main file 은 이 파일(app/main.py)이다. 메뉴는 네 �
   인력        인력·근무(people: workers + worker_schedule) · 지원자 리스트(applicants)
   효과·리포트 효과 요약(effect_summary) · 부족 자원·비용(shortage_report) · 실험실(lab)
   설정        데이터 연결·출처(sources)
-'가상 데이터 기반 실험' 배너는 여기서 한 번만 그린다.
+시연에서 실제 운영 화면처럼 보이도록 상단 '가상 데이터' 배너는 두지 않는다(가상 자료라는 점은 시연 영상에서 말한다).
 """
 from __future__ import annotations
 
@@ -61,10 +61,4 @@ nav = st.navigation({g: [_page(f, t, i, **kw) for f, t, i, kw in items if f not 
 if user:
     sidebar_account(user)
 
-st.markdown(
-    "<div style='display:flex;justify-content:flex-end;margin-bottom:4px'>"
-    "<span style='font-size:0.78rem;background:#faeeda;color:#633806;padding:3px 12px;border-radius:6px'>"
-    "<b>가상 데이터 기반 실험</b> · 어르신·인력·요청은 모두 가상입니다. 실제 개인정보를 넣지 마세요.</span></div>",
-    unsafe_allow_html=True,
-)
 nav.run()

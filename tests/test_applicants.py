@@ -176,9 +176,9 @@ def test_page_flow_example_import_approve_then_worker_list(_temp_store):
     wk.run()
     assert not wk.exception, [e.message for e in wk.exception]
     table = wk.dataframe[0].value
-    row = table[table["인력"] == wid].iloc[0]
-    assert row["설정"].startswith("지원자 등록") and row["근무"] == "월 종일, 금 오전 (주 11시간 30분)"
-    assert row["주 한도"] == "지킴"
+    row = table[table["인력"].str.endswith(f"({wid})")].iloc[0]
+    assert (row["월"], row["화"], row["금"], row["주 근무"]) == ("종일", "", "오전", "11시간 30분")   # 종일 휴게 1시간·휴게 제외(12-08)
+    assert row["상태"] == "활동"
 
 
 def test_page_auto_imports_sheet_responses(_temp_store, monkeypatch):
