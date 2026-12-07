@@ -53,4 +53,5 @@ def test_workers_page_flow(_temp_store):
     _btn(at, "정상 행 가져오기").click().run()
     assert not at.exception, [e.message for e in at.exception]
     assert any("오류 1행" in m.value for m in at.success)
-    assert set(Store(_temp_store).day_shifts("2026-11-24")) == {"W01", "W05", "W06", "W11"}
+    # 2026-12-08 근무 유형 변경: W05(전일 근무자, 주 15시간 꽉 참) 대신 W12(오후 3일)로 예시를 바꿨다
+    assert set(Store(_temp_store).day_shifts("2026-11-24")) == {"W01", "W06", "W11", "W12"}

@@ -27,7 +27,7 @@ SAMPLE = ROOT / "fixtures" / "import" / "sample_shifts.csv"
 SKILL_KO = {"hospital_escort": "병원동행", "household_support": "가사지원"}
 TRANSPORT = ["대중교통", "자동차", "도보"]
 OFF = "쉼"
-DAY_CHOICES = ["휴무", "오전", "오후", "종일", "직접 입력"]
+DAY_CHOICES = ["휴무", "오전", "오후", "종일", "단축종일", "직접 입력"]
 
 store = Store()
 
@@ -38,8 +38,9 @@ st.caption("인력이 맡을 수 있는 서비스, 자격 유효기간, 요일�
 from planner import work_rules as wr  # noqa: E402
 
 st.info((f"근무 규정: 요일마다 {', '.join(wr.slot_label(k) for k in wr.SLOT_ORDER)} 중 하나를 고르거나 쉽니다. "
-        f"{wr.break_after_minutes() // 60}시간 이상 근무하는 날은 휴게 {wr.rule_break_minutes()}분"
-        f"(12~14시 중 근무와 겹치는 시간 안에서 계산이 고름). 주 근무는 휴게 포함 {wr.weekly_max_minutes() // 60}시간 이하입니다.")
+        f"{wr.break_after_minutes() // 60}시간 이상 근무하는 날은 휴게 {wr.rule_break_minutes()}분, "
+        f"종일({wr.long_break_after_minutes() // 60}시간)은 {wr.long_break_minutes()}분"
+        f"(12~14시 중 근무와 겹치는 시간 안에서 계산이 고름). 주 근무는 휴게 제외 {wr.weekly_max_minutes() // 60}시간 이하입니다.")
         .replace("~", r"\~"))     # 마크다운이 ~ 를 취소선으로 읽지 않게
 
 

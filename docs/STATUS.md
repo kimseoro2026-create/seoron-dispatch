@@ -2418,3 +2418,32 @@ AI 46건→43건이 된 것은 실행할 수 없던 중복 배정 3건이 빠진
   (`weather.cache_path`). `python -m adapters.fetch weather` 는 그대로 저장소 파일을 고친다(예비 링크용 push). 데이터 출처 표도 같은 파일을 본다.
 - 테스트: 새로 받기가 저장소 파일을 건드리지 않음, 늦은 발표 우선, .gitignore 확인.
 - 서버에는 이번 한 번만 `git checkout -- data/raw/weather_forecast.csv` 가 필요할 수 있고, 그 뒤로는 `git pull` 만으로 반영된다.
+
+## 2026-12-08 이용 어르신 80명(인력 1명당 4명) + 기관 확인 근무 유형
+
+- 기관 확인(사용자 전달, 기관 담당자): 인력 1명당 어르신 3~5명(주 15시간 시간제 기준). 주 15시간은 **휴게 제외**로 센다.
+  전일 근무자는 종일(09~18, 휴게 1시간, 8시간) 하루 + 다른 날 7시간, 오전 근무자는 4일(15시간 안), 오후 근무자는 3일.
+  병원동행 인력은 주로 전일 근무자. 어르신·인력 수(300·20)는 원래 임의 설정이었다.
+- 근무 규칙(planner/work_rules.py, config work_rules): 시간표 `단축종일` 09:00~16:30 추가, 9시간 이상 근무 휴게 60분
+  (`long_break_after_minutes`·`long_break_minutes`), 주 합계·날짜별 근무 검사를 휴게 제외로(`net_minutes`).
+  검증기 C10 도 긴 근무 휴게를 따로 본다(instance work_rules 에 값이 있을 때). 화면 문구(인력·근무, 지원자) 고침.
+- 가상 인력 주간 근무(f0/generate.py `week_slots_for`): 동행 8명 = 종일 1일 + 단축종일 1일(15시간), 가사 12명 = 오전 4일(14시간)·
+  오후 3일(13시간 30분) 번갈아. 요일은 같은 유형끼리 돌아가며 나눔 — 예전엔 무작위라 동행 인력이 없는 요일(수요일)이 있었다.
+  지금 평일마다 동행 인력 3~4명. 가사 오전·오후 6:6은 가정.
+- 이용 어르신 80명(`python -m f0 shrink --keep 80`, f0/shrink.py): 권역 어르신 300명은 beneficiaries.csv 에 그대로 두고
+  `in_service` 열로 80명을 표시(행정동 비율대로, 최대 나머지 방식). 요청 카드 사례(fixtures/request_cards)는 원문에 다른 어르신 ID가
+  있고 저장된 AI 결과와 묶여 있어 고칠 수 없으므로 집 위치를 찾을 수 있게 남겼다. 요청은 80명으로 다시 생성(하루 평균 56.7건,
+  동행 39%), ID 는 R10001부터(카드 사례의 예전 요청 ID와 겹치지 않게). 바꾸기 전 파일: data/processed/before_shrink_300/.
+  어르신 1명당 한 달 요청: 예전 ρ0.9 약 1.3건 → 지금 약 5~7건.
+- 남은 일(국내 PC): 새 (어르신, 병원) 쌍 약 1,300구간의 ODsay 조회 → early-appts → 실험 재계산 → 요약.
+  `scripts\after_shrink_1_fetch.bat` → `scripts\after_shrink_2_experiments.bat` → (모든 창이 닫히면) `scripts\after_shrink_3_summary.bat`.
+  ODsay 조회 전에는 새 쌍이 자동차 시간으로 대체된다 → tests/test_escort_travel.py 의 '대중교통이면 부하가 크다' 1건이 실패한다(조회 뒤 통과 예상).
+- 시험 실행(작업 VM, 5일 × 시드 42, ρ0.9, 유연 휴게, 새 쌍은 자동차 시간 대체라 동행은 낙관적일 수 있음, 위반 0):
+  하루 요청 19.8건(동행 9.0) — 배정 신청순 10.4 / 근거리 10.4 / AI 11.2, 고유 인원 9.6 / 10.0 / 10.8,
+  동행 배정 2.2 / 3.4 / 3.0건(예전 약 1건), 가사 배정률 76 / 65 / 76%. 30일 × 시드 10 결과로 다시 확인할 것.
+- 테스트: 새 tests/test_shrink.py 3개. 고친 테스트: test_work_rules(휴게·주 합계), test_applicants(종일 휴게 60, 주 11시간 30분),
+  test_day_page_today(첫 이용 어르신 ID 사용), test_workers_page(예시 근무표 W05→W12, W05 는 전일 근무자라 주 15시간이 꽉 참).
+  fixtures/import/sample_shifts.csv 도 같이. 그 밖 전체 통과(ODsay 조회 전 1건 제외).
+- 12-08 02시(국내 PC): 1단계 끝 — ODsay 1,300건 조회(정상 1,250·너무 가까움 50, 약 4분), 남은 구간 0/1320.
+  escort_travel.csv 2,754구간(odsay 2,636·도보 추정 118). early-appts 로 병원동행 170건 예약 조정. 전체 테스트 690개 통과.
+  남은 일: `scripts\after_shrink_2_experiments.bat` → `after_shrink_3_summary.bat`(30일 × 시드 10 재계산), push 후 서버 반영.

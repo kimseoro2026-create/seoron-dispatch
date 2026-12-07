@@ -341,7 +341,9 @@ def load_day(data_dir: str | Path, service_date: str,
     return DayInstance(service_date=service_date, workers=workers, requests=requests, travel=travel,
                        worker_travel=worker_travel, quota_remaining=remaining, quota_minutes=full,
                        work_rules={"break_after_minutes": wr.break_after_minutes(),
-                                   "break_minutes": wr.rule_break_minutes()})
+                                   "break_minutes": wr.rule_break_minutes(),
+                                   "long_break_after_minutes": wr.long_break_after_minutes(),
+                                   "long_break_minutes": wr.long_break_minutes()})
 
 
 # ── 인력별 이동수단 (docs/travel_modes_plan.md 3-2, 5단계) ───────────────────

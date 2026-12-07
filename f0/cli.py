@@ -145,6 +145,14 @@ def cmd_matrix(_args) -> None:
     print(f"노드 {len(nodes)}개, 행렬 {len(long):,}칸 저장 - 출처: {note}")
 
 
+def cmd_shrink(args) -> None:
+    from .shrink import shrink
+    summary = shrink(OUT, _region_cfg()["simulation"], args.keep, _seed())
+    print(json.dumps({k: summary[k] for k in ("beneficiaries", "workers", "requests", "requests_per_day_avg",
+                                               "escort_share")}, ensure_ascii=False))
+    print("다음: python -m adapters.fetch escort --max 2000  →  python -m f0 early-appts")
+
+
 def cmd_early_appts(_args) -> None:
     """이른 병원 예약을 대중교통으로도 근무 시작 뒤 출발하게 옮긴다(f0/early_appointments.py)."""
     from f0.early_appointments import run
@@ -182,6 +190,9 @@ def main() -> None:
     sub.add_parser("generate").set_defaults(func=cmd_generate)
     sub.add_parser("matrix").set_defaults(func=cmd_matrix)
     sub.add_parser("early-appts").set_defaults(func=cmd_early_appts)
+    s = sub.add_parser("shrink", help="이미 만든 어르신 중 일부만 남기고 요청을 다시 만든다(f0/shrink.py)")
+    s.add_argument("--keep", type=int, required=True)
+    s.set_defaults(func=cmd_shrink)
     a = sub.add_parser("all")
     a.add_argument("--offline", action="store_true")
     a.add_argument("--skip-population", action="store_true")

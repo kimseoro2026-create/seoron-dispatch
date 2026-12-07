@@ -36,7 +36,8 @@ simulation:
   start_date: "2026-11-02"      # 월요일
   days: 30
   weekdays_only: true
-  beneficiaries: 300
+  beneficiaries: 300            # 권역 어르신(f0 generate). 이 중 80명이 돌봄 이용 중 — python -m f0 shrink --keep 80
+                                # (2026-12-08 기관 확인: 인력 1명당 어르신 3~5명, 주 15시간 시간제). generate 를 다시 하면 shrink 도 다시.
   workers:
     hospital_escort: 8          # 동행 가능(가사도 가능)
     household_support: 12       # 가사 전담
@@ -73,9 +74,12 @@ work_rules:
     오전: ["09:00", "13:00"]
     오후: ["13:00", "18:00"]
     종일: ["09:00", "18:00"]
+    단축종일: ["09:00", "16:30"]   # 2026-12-08 기관 확인: 전일 근무자는 종일(8시간) 하루 + 다른 날 7시간
   break_after_minutes: 240      # 근무가 이 분 이상이면 휴게를 준다(4시간 이상)
   break_minutes: 30             # 휴게 길이
-  weekly_max_minutes: 900       # 주 근무 한도(휴게 포함 15시간 이하). 월~일 한 주 기준
+  long_break_after_minutes: 540 # 근무가 이 분 이상(종일 09~18)이면 휴게를 늘린다(2026-12-08 기관 확인)
+  long_break_minutes: 60        # 긴 근무의 휴게 길이
+  weekly_max_minutes: 900       # 주 근무 한도(휴게 제외 15시간 이하, 2026-12-08 기관 확인). 월~일 한 주 기준
 
 # 어르신 월 지원 한도(2026-12-05 사용자 확정): 한 달에 가사지원 32시간, 병원동행 12시간.
 # 그달에 이미 배정한 시간을 빼고 남은 시간보다 큰 요청은 배정하지 않는다(사유: 월 지원 시간 부족).

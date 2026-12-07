@@ -792,15 +792,18 @@ class Store:
             self._audit(con, actor, "worker:shift_delete", "worker", worker_id, service_date)
 
     def _check_week_shifts(self, rows: list[dict], week_base: dict[str, dict[int, int]]) -> None:
-        from planner.work_rules import check_week, day_minutes_by_weekday, week_total_with_changes
+        from planner.work_rules import check_week, day_minutes_by_weekday, net_minutes, week_total_with_changes
         if not rows:
             return
         profiles = self.worker_profiles()
         changes: dict[str, dict[str, int]] = {}
+        # 주 한도는 휴게 제외 시간으로 센다(2026-12-08 기관 확인).
         for r in self.all_shifts():
-            changes.setdefault(r["worker_id"], {})[r["service_date"]] = 0 if r.get("off") else                 int(r["end_min"]) - int(r["start_min"])
+            changes.setdefault(r["worker_id"], {})[r["service_date"]] = 0 if r.get("off") else \
+                net_minutes(r["start_min"], r["end_min"], r.get("break_minutes"))
         for r in rows:
-            changes.setdefault(r["worker_id"], {})[r["service_date"]] = 0 if r.get("off") else                 int(r["end_min"]) - int(r["start_min"])
+            changes.setdefault(r["worker_id"], {})[r["service_date"]] = 0 if r.get("off") else \
+                net_minutes(r["start_min"], r["end_min"], r.get("break_minutes"))
         for r in rows:
             wid = r["worker_id"]
             prof = profiles.get(wid)

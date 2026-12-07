@@ -1,8 +1,9 @@
 """근무 규정과 어르신 월 지원 한도(2026-12-05 사용자 확정). 값은 config/region.yaml 의 work_rules · beneficiary_quota.
 
-- 기본 근무 시간표: 오전 09~13시, 오후 13~18시, 종일 09~18시. 인력은 요일마다 하나를 고르거나 쉰다(week_slots).
-- 휴게: 근무가 4시간 이상이면 30분. 휴게창(12~14시)과 근무시간이 겹치는 부분 안에서 계산이 시각을 고른다.
-- 주 근무 한도: 휴게 포함 15시간 이하(월~일 한 주).
+- 기본 근무 시간표: 오전 09~13시, 오후 13~18시, 종일 09~18시, 단축종일 09~16:30. 인력은 요일마다 하나를 고르거나 쉰다(week_slots).
+- 휴게: 근무가 4시간 이상이면 30분, 9시간(종일) 이상이면 1시간(2026-12-08 기관 확인). 휴게창(12~14시)과
+  근무시간이 겹치는 부분 안에서 계산이 시각을 고른다.
+- 주 근무 한도: 휴게 제외 15시간 이하(월~일 한 주, 2026-12-08 기관 확인 — 전일 근무자는 종일 8시간 + 다른 날 7시간).
 - 어르신 월 한도: 가사지원 32시간, 병원동행 12시간.
 
 시간은 모두 자정 기준 분이다. week_slots 는 {요일(0=월): 시간표 이름} — JSON 에 저장하면 키가 문자열이 되므로 둘 다 받는다.
@@ -14,7 +15,7 @@ from functools import lru_cache
 from pathlib import Path
 
 CONFIG = Path(__file__).resolve().parent.parent / "config" / "region.yaml"
-SLOT_ORDER = ("오전", "오후", "종일")
+SLOT_ORDER = ("오전", "오후", "종일", "단축종일")
 WEEKDAY_KO = "월화수목금토일"
 QUOTA_KO = {"household_support": "가사지원", "hospital_escort": "병원동행"}
 
@@ -34,7 +35,7 @@ def _cfg() -> dict:
 def slots() -> dict[str, tuple[int, int]]:
     """시간표 이름 → (시작 분, 끝 분)."""
     raw = _cfg()["work"].get("shift_slots") or {"오전": ["09:00", "13:00"], "오후": ["13:00", "18:00"],
-                                               "종일": ["09:00", "18:00"]}
+                                               "종일": ["09:00", "18:00"], "단축종일": ["09:00", "16:30"]}
     return {k: (_hm(v[0]), _hm(v[1])) for k, v in raw.items()}
 
 
@@ -51,13 +52,30 @@ def rule_break_minutes() -> int:
     return int(_cfg()["work"].get("break_minutes", 30))
 
 
+def long_break_after_minutes() -> int:
+    return int(_cfg()["work"].get("long_break_after_minutes", 540))
+
+
+def long_break_minutes() -> int:
+    return int(_cfg()["work"].get("long_break_minutes", 60))
+
+
 def weekly_max_minutes() -> int:
     return int(_cfg()["work"].get("weekly_max_minutes", 900))
 
 
 def required_break(start: int, end: int) -> int:
-    """이 근무에 필요한 최소 휴게(분). 4시간 이상이면 30분, 아니면 0."""
-    return rule_break_minutes() if int(end) - int(start) >= break_after_minutes() else 0
+    """이 근무에 필요한 최소 휴게(분). 9시간(종일) 이상이면 1시간, 4시간 이상이면 30분, 아니면 0."""
+    span = int(end) - int(start)
+    if span >= long_break_after_minutes():
+        return long_break_minutes()
+    return rule_break_minutes() if span >= break_after_minutes() else 0
+
+
+def net_minutes(start: int, end: int, break_minutes: int | None = None) -> int:
+    """하루 근무 시간(휴게 제외 분). break_minutes 가 없으면 규정 휴게를 뺀다."""
+    b = required_break(start, end) if break_minutes is None else int(break_minutes)
+    return max(0, int(end) - int(start) - b)
 
 
 def break_window() -> tuple[int, int]:
@@ -100,9 +118,9 @@ def normalize_week(week_slots: dict | None) -> dict[int, str]:
 
 
 def week_minutes(week_slots: dict | None) -> int:
-    """요일별 시간표의 주 합계(휴게 포함 분)."""
+    """요일별 시간표의 주 합계(휴게 제외 분, 2026-12-08 기관 확인)."""
     sl = slots()
-    return sum(sl[v][1] - sl[v][0] for v in normalize_week(week_slots).values())
+    return sum(net_minutes(*sl[v]) for v in normalize_week(week_slots).values())
 
 
 def week_text(week_slots: dict | None) -> str:
@@ -131,29 +149,29 @@ def format_week_slots(week_slots: dict) -> str:
 
 
 def legacy_week_minutes(shift_start: int, shift_end: int, weekdays: list[int] | None) -> int:
-    """예전 설정(한 가지 근무 + 근무 요일)의 주 합계. 요일이 없으면 평일 5일로 본다."""
+    """예전 설정(한 가지 근무 + 근무 요일)의 주 합계(휴게 제외). 요일이 없으면 평일 5일로 본다."""
     days = len(set(weekdays)) if weekdays else 5
-    return days * (int(shift_end) - int(shift_start))
+    return days * net_minutes(shift_start, shift_end)
 
 
 def profile_week_minutes(profile: dict) -> int:
-    """인력 설정의 주 근무 합계(휴게 포함 분). week_slots 가 있으면 그것, 없으면 예전 방식."""
+    """인력 설정의 주 근무 합계(휴게 제외 분). week_slots 가 있으면 그것, 없으면 예전 방식."""
     if profile.get("week_slots"):
         return week_minutes(profile["week_slots"])
     return legacy_week_minutes(profile["shift_start_min"], profile["shift_end_min"], profile.get("weekdays"))
 
 
 def day_minutes_by_weekday(profile: dict) -> dict[int, int]:
-    """요일별 기본 근무 길이(분). 쉬는 요일은 빠진다."""
+    """요일별 기본 근무 길이(휴게 제외 분). 쉬는 요일은 빠진다."""
     if profile.get("week_slots"):
         sl = slots()
-        return {d: sl[v][1] - sl[v][0] for d, v in normalize_week(profile["week_slots"]).items()}
+        return {d: net_minutes(*sl[v]) for d, v in normalize_week(profile["week_slots"]).items()}
     days = profile.get("weekdays") or [0, 1, 2, 3, 4]
-    return {int(d): int(profile["shift_end_min"]) - int(profile["shift_start_min"]) for d in days}
+    return {int(d): net_minutes(profile["shift_start_min"], profile["shift_end_min"]) for d in days}
 
 
 def week_total_with_changes(day: str, base_by_weekday: dict[int, int], changes: dict[str, int | None]) -> int:
-    """day 가 든 주(월~일)의 근무 합계. changes[날짜] = 그날 근무 분(휴무면 0, None 이면 기본대로)."""
+    """day 가 든 주(월~일)의 근무 합계. changes[날짜] = 그날 근무 분(휴게 제외, 휴무면 0, None 이면 기본대로)."""
     d0 = dt.date.fromisoformat(day)
     monday = d0 - dt.timedelta(days=d0.weekday())
     total = 0
@@ -168,13 +186,13 @@ def check_shift(start: int, end: int, break_minutes: int, what: str = "근무") 
     """하루 근무가 휴게 규정을 지키는지. 어기면 ValueError."""
     need = required_break(start, end)
     if int(break_minutes) < need:
-        raise ValueError(f"{what}: {break_after_minutes() // 60}시간 이상 근무는 휴게 {need}분 이상이 필요합니다")
+        raise ValueError(f"{what}: {(int(end) - int(start)) // 60}시간 근무는 휴게 {need}분 이상이 필요합니다")
 
 
 def check_week(minutes: int, what: str = "근무") -> None:
     mx = weekly_max_minutes()
     if int(minutes) > mx:
-        raise ValueError(f"{what}: 주 근무가 {_hours(int(minutes))}입니다. 휴게 포함 주 {_hours(mx)} 이하여야 합니다")
+        raise ValueError(f"{what}: 주 근무가 {_hours(int(minutes))}입니다. 휴게 제외 주 {_hours(mx)} 이하여야 합니다")
 
 
 # ── 어르신 월 지원 한도 ─────────────────────────────────────────────

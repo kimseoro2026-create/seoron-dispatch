@@ -21,6 +21,7 @@
      quota_minutes({서비스: 월 한도 분})가 있으면, 배정된 요청의 서비스 시간 합이 남은 시간 이하여야 한다.
   C10 휴게 규정(2026-12-05 추가). instance 에 work_rules({break_after_minutes, break_minutes})가 있으면,
      근무가 break_after_minutes 이상인 인력은 휴게가 break_minutes 이상이어야 한다.
+     long_break_after_minutes·long_break_minutes 가 있으면 그 이상 근무는 long_break_minutes 이상(2026-12-08).
 
 원칙: 확실하지 않은 것을 0분이나 빈 값으로 대체하지 않는다.
 이동시간이 없으면 ROUTE_UNKNOWN 위반으로 기록하고 계산을 멈춘다.
@@ -431,11 +432,15 @@ def verify(instance: dict, assignments: Iterable[dict]) -> Report:
     # ── C10 휴게 규정 ────────────────────────────────────────────────────
     rules = instance.get("work_rules")
     if rules:
-        after, need = int(rules.get("break_after_minutes", 240)), int(rules.get("break_minutes", 30))
+        after, base_need = int(rules.get("break_after_minutes", 240)), int(rules.get("break_minutes", 30))
+        # 긴 근무(종일 09~18)는 휴게를 더 길게(2026-12-08 기관 확인). 값이 없으면 예전 규칙만 본다.
+        long_after = rules.get("long_break_after_minutes")
+        long_need = int(rules.get("long_break_minutes") or base_need)
         busy = {t.worker_id for t in rep.timelines}
         for wid in sorted(busy):
             w = workers[wid]
             length = int(w["shift_end_min"]) - int(w["shift_start_min"])
+            need = long_need if long_after is not None and length >= int(long_after) else base_need
             if length >= after and int(w.get("break_minutes") or 0) < need:
                 rep.violations.append(Violation(
                     BREAK_RULE, None, wid, f"근무 {length}분인데 휴게 {w.get('break_minutes') or 0}분(규정 {need}분 이상)"))

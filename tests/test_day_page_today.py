@@ -26,7 +26,9 @@ def test_entered_request_shows_in_box_with_result(monkeypatch, _temp_store):
     monkeypatch.setenv("SEORON_TODAY", "2026-12-02")
     from streamlit.testing.v1 import AppTest
     form = AppTest.from_file(str(ROOT / "app" / "request_form.py"), default_timeout=120).run()
-    form.selectbox[0].set_value("B0001").run()
+    import pandas as pd
+    ben_id = str(pd.read_csv(DATA / "beneficiaries.csv", dtype={"beneficiary_id": str})["beneficiary_id"].iloc[0])
+    form.selectbox[0].set_value(ben_id).run()   # 2026-12-08 어르신 80명으로 줄여 ID가 띄엄띄엄이다
     form.radio[0].set_value("가사지원").run()
     form.date_input[0].set_value(dt.date(2026, 12, 11)).run()
     form.time_input[0].set_value(dt.time(10, 0)).run()
@@ -43,7 +45,7 @@ def test_entered_request_shows_in_box_with_result(monkeypatch, _temp_store):
     assert any("직접 넣은 요청 1건" in m.value for m in day.markdown)
     from f0.names import synthetic_name
     table = next(d.value for d in day.dataframe if "요청번호" in d.value.columns)
-    assert table.iloc[0]["어르신"] == synthetic_name("B0001")
+    assert table.iloc[0]["어르신"] == synthetic_name(ben_id)
     result = table.iloc[0][[c for c in table.columns if c.endswith("결과")][0]]
     assert result.startswith(("✅", "❌"))
 

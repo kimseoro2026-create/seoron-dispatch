@@ -50,7 +50,7 @@ def test_small_helpers():
     morning = worker_profile(skills=["household_support"], time_slot="오전", weekdays=[0, 2, 4])
     assert (morning["break_start_min"], morning["break_minutes"]) == (720, 30)
     full = worker_profile(skills=["hospital_escort"], time_slot="종일", weekdays=[0])
-    assert (full["break_start_min"], full["break_minutes"], full["max_work_minutes"]) == (720, 30, 480)
+    assert (full["break_start_min"], full["break_minutes"], full["max_work_minutes"]) == (720, 60, 480)   # 종일 휴게 1시간(12-08)
 
 
 def _imported(store):
@@ -177,7 +177,7 @@ def test_page_flow_example_import_approve_then_worker_list(_temp_store):
     assert not wk.exception, [e.message for e in wk.exception]
     table = wk.dataframe[0].value
     row = table[table["인력"] == wid].iloc[0]
-    assert row["설정"].startswith("지원자 등록") and row["근무"] == "월 종일, 금 오전 (주 13시간)"
+    assert row["설정"].startswith("지원자 등록") and row["근무"] == "월 종일, 금 오전 (주 11시간 30분)"
     assert row["주 한도"] == "지킴"
 
 

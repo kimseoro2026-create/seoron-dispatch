@@ -2,20 +2,23 @@
   "generated_at": "2026-11-14T19:19:15",
   "seed": 42,
   "assumption_note": "simulation 파라미터는 초기 가정값입니다(config/region.yaml).",
-  "beneficiaries": 300,
+  "beneficiaries": 80,
   "workers": 20,
   "hospitals": 486,
   "service_days": 30,
-  "requests": 1797,
-  "requests_per_day_avg": 59.9,
-  "escort_share": 0.405,
-  "cancel_rate": 0.1,
-  "discharge_share": 0.185,
+  "requests": 1702,
+  "requests_per_day_avg": 56.7,
+  "escort_share": 0.392,
+  "cancel_rate": 0.109,
+  "discharge_share": 0.199,
   "sources": {
     "hospitals": "디지털융합플랫폼 · 심평원 병원기본목록(API)",
     "population": "디지털융합플랫폼 · 행안부 행정동별 성·연령별 인구(API), 기준월 202610",
     "age_65_plus": "estimate: 70세 이상 + 60~69세의 절반(연령이 10세 구간이라 65세 경계를 정확히 나눌 수 없음)",
     "boundaries": "통계청 SGIS 행정동 경계(공공누리 제1유형), 가공: vuski/admdongkor ver20261001 (CC BY 4.0) — 화성시 동탄구 9개 행정동만 추출",
     "beneficiaries_workers_requests": "가상(합성) — 실제 개인정보 아님"
-  }
+  },
+  "shrunk_at": "2026-12-07T16:12:01",
+  "shrink_note": "권역 어르신 300명 중 80명을 행정동 비율대로 골라 돌봄 이용 중(in_service)으로 둠(기관 확인 비율: 인력 1명당 어르신 3~5명). 요청은 이용 중 어르신으로 다시 생성(ID R10001부터).",
+  "beneficiaries_registry": 300
 }

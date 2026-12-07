@@ -72,25 +72,48 @@ def _workers(sim, boundaries, rng) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-# 가상 인력의 주간 근무 유형(2026-12-05 근무 규정: 휴게 포함 주 15시간 이하, 요일마다 오전·오후·종일 중 하나).
-# (종일 일수, 오전 일수, 오후 일수). 실제 인력 근무 분포를 모르므로 가정이다 — 실측이 생기면 바꾼다.
-WEEK_PATTERNS = [(1, 1, 0), (1, 0, 1), (0, 2, 1), (0, 0, 3), (0, 1, 2)]   # 주 13~15시간(오전 4·오후 5·종일 9시간)
+# 가상 인력의 주간 근무 유형. 2026-12-08 기관 확인으로 바꿈(예전: 오전·오후·종일 섞은 5가지, 휴게 포함 15시간).
+# 주 15시간은 휴게 제외로 센다.
+#   전일 근무자: 종일(09~18, 휴게 1시간, 8시간) 하루 + 단축종일(09~16:30, 휴게 30분, 7시간) 하루 = 15시간.
+#   오전 근무자: 오전(09~13) 4일 = 14시간. 오후 근무자: 오후(13~18) 3일 = 13시간 30분.
+#   병원동행 자격 인력은 주로 전일 근무자(기관 확인). 가사 전담 인력은 오전·오후 근무자를 번갈아 둔다(나눔 비율은 가정).
+ESCORT_WEEK = {"종일": 1, "단축종일": 1}
+HOMECARE_WEEKS = [{"오전": 4}, {"오후": 3}]
 
 
-def week_slots_for(worker_ids: list[str], seed: int) -> dict[str, str]:
+def week_pattern(i: int, role: str | None) -> dict[str, int]:
+    """i번째 인력의 주간 근무 유형 {시간표: 일수}."""
+    if role == ESCORT:
+        return ESCORT_WEEK
+    return HOMECARE_WEEKS[i % len(HOMECARE_WEEKS)]
+
+
+def week_slots_for(worker_ids: list[str], seed: int, roles: dict[str, str] | None = None) -> dict[str, str]:
     """인력마다 주간 근무(workers.csv 의 week_slots 형식 '0:종일|2:오전')를 정한다.
 
-    요청 생성과 같은 난수원을 쓰지 않는다(seed 와 인력 ID 로 따로) — 근무 유형을 바꿔도 요청이 그대로다.
-    유형은 인력 순서대로 돌아가며 고르고, 요일은 인력마다 섞는다."""
+    요청 생성과 난수를 쓰지 않는다 — 근무 유형을 바꿔도 요청이 그대로다. seed 는 예전 호출과 맞추려고 받는다.
+    유형은 역할(roles)로 고르고(가사 전담은 순서대로 번갈아), 요일은 같은 유형끼리 돌아가며 나눠
+    평일마다 일하는 인력이 고르게 있게 한다(2026-12-08, 담당자가 요일을 비우지 않게 배치한다는 가정).
+    예전에는 요일을 인력마다 무작위로 섞어, 동행 인력이 한 명도 없는 요일이 생겼다."""
     from planner.work_rules import check_week, format_week_slots, week_minutes
     out = {}
-    for i, wid in enumerate(worker_ids):
-        full, am, pm = WEEK_PATTERNS[i % len(WEEK_PATTERNS)]
-        digest = hashlib.blake2b(f"{seed}:week:{wid}".encode("utf-8"), digest_size=8).digest()
-        days = list(np.random.default_rng(int.from_bytes(digest, "big")).permutation(5))
+    k_home = 0
+    group_index: dict[str, int] = {}
+    for wid in worker_ids:
+        role = (roles or {}).get(wid)
+        pattern = week_pattern(k_home, role)
+        if role != ESCORT:
+            k_home += 1
+        key = str(sorted(pattern.items()))
+        g = group_index.get(key, 0)
+        group_index[key] = g + 1
+        n = sum(pattern.values())
+        days = [(g * n + t) % 5 for t in range(n)]
+        if g % 2:
+            days.reverse()      # 전일 근무자: 종일·단축종일 요일도 번갈아
         week = {}
-        for name, n in (("종일", full), ("오전", am), ("오후", pm)):
-            for _ in range(n):
+        for name, cnt in pattern.items():
+            for _ in range(cnt):
                 week[int(days.pop(0))] = name
         check_week(week_minutes(week), wid)
         out[wid] = format_week_slots(week)
@@ -152,9 +175,9 @@ def _event_rng(seed: int, request_id: str) -> np.random.Generator:
     return np.random.default_rng(int.from_bytes(digest, "big"))
 
 
-def _requests(sim, beneficiaries, hospitals, rng, seed: int = 0) -> pd.DataFrame:
+def _requests(sim, beneficiaries, hospitals, rng, seed: int = 0, id_start: int = 1) -> pd.DataFrame:
     shift_start, shift_end = _hm(sim["shift"]["start"]), _hm(sim["shift"]["end"])
-    rows, k = [], 1
+    rows, k = [], int(id_start)
     for day in _service_days(sim):
         n = int(rng.poisson(sim["requests_per_day_mean"]))
         for _ in range(n):
@@ -224,7 +247,7 @@ def generate_world(sim: dict, hospitals: pd.DataFrame, population: pd.DataFrame,
     rng = np.random.default_rng(seed)
     beneficiaries = _beneficiaries(sim, boundaries, population, rng)
     workers = _workers(sim, boundaries, rng)
-    weeks = week_slots_for(list(workers["worker_id"]), seed)
+    weeks = week_slots_for(list(workers["worker_id"]), seed, dict(zip(workers["worker_id"], workers["role"])))
     workers["week_slots"] = workers["worker_id"].map(weeks)
     beneficiaries["primary_worker_id"] = _assign_primary_worker(beneficiaries, workers)
     requests = _requests(sim, beneficiaries, hospitals.reset_index(drop=True), rng, seed=seed)

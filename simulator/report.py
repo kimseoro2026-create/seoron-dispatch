@@ -311,7 +311,10 @@ def nearest_worker_minutes(data_dir: str | Path) -> dict:
     """
     from planner.data import BENEFICIARY_PREFIX, WORKER_PREFIX, load_travel, matrix_path
     d = Path(data_dir)
-    ben = pd.read_csv(d / "beneficiaries.csv", usecols=["beneficiary_id", "dong"], dtype=str, encoding="utf-8-sig")
+    ben = pd.read_csv(d / "beneficiaries.csv", dtype=str, encoding="utf-8-sig")
+    if "in_service" in ben.columns:     # 2026-12-08: 권역 어르신 중 돌봄 이용 중인 분만(f0/shrink.py)
+        ben = ben[ben["in_service"].str.lower() == "true"]
+    ben = ben[["beneficiary_id", "dong"]]
     wk = pd.read_csv(d / "workers.csv", usecols=["worker_id"], dtype=str, encoding="utf-8-sig")
     bases = [f"{WORKER_PREFIX}{w}" for w in wk["worker_id"]]
     homes = {f"{BENEFICIARY_PREFIX}{b}": b for b in ben["beneficiary_id"]}

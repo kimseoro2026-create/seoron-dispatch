@@ -238,7 +238,7 @@ with st.form(f"ap_form_{aid}"):
                             help="주소 대신 동의 중심으로 대략 잡습니다. 이동시간도 그만큼 대략값입니다.")
         from planner import work_rules as wr
         st.markdown((f"**요일별 근무** — 지원서: {_days(a['weekdays'])} · {SLOT_KO.get(a['time_slot'], a['time_slot'])}. "
-                     f"주 {wr.weekly_max_minutes() // 60}시간(휴게 포함)을 넘으면 승인되지 않으니 면접에서 정한 대로 골라 주세요.")
+                     f"주 {wr.weekly_max_minutes() // 60}시간(휴게 제외)을 넘으면 승인되지 않으니 면접에서 정한 대로 골라 주세요.")
                     .replace("~", r"\~"))
         day_cols = st.columns(5)
         week = {}
@@ -249,9 +249,10 @@ with st.form(f"ap_form_{aid}"):
             if v != "쉼":
                 week[d] = v
         days, slot = sorted(week), a["time_slot"]
-        st.caption(f"지원서대로면 주 {wr.week_minutes({d: a['time_slot'] for d in a['weekdays'] if d < 5}) // 60}시간입니다. "
-                   f"{wr.break_after_minutes() // 60}시간 이상 근무하는 날(오전·종일)은 휴게 {wr.rule_break_minutes()}분을 "
-                   "자동으로 넣고, 오후(3시간)는 휴게가 없습니다.")
+        _wm = wr.week_minutes({d: a['time_slot'] for d in a['weekdays'] if d < 5})
+        st.caption(f"지원서대로면 주 {_wm // 60}시간" + (f" {_wm % 60}분" if _wm % 60 else "") + "(휴게 제외)입니다. "
+                   f"{wr.break_after_minutes() // 60}시간 이상 근무하는 날은 휴게 {wr.rule_break_minutes()}분, "
+                   f"종일은 {wr.long_break_minutes()}분을 자동으로 넣습니다.")
         if not a.get("dongs") and not a.get("anywhere"):
             st.caption(f"지원서의 활동 지역('{_area(a)}')이 권역의 동과 맞지 않습니다. 출발 위치를 직접 골라 주세요.")
     else:
