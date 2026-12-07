@@ -153,21 +153,22 @@ def test_page_flow_example_import_approve_then_worker_list(_temp_store):
     at = AppTest.from_file(str(ROOT / "app" / "applicants.py"), default_timeout=120)
     at.run()
     assert not at.exception, [e.message for e in at.exception]
-    at.radio(key="ap_src").set_value("예시 응답(가상)")
+    at.radio(key="ap_src").set_value("예시 응답").run()
     at.text_input(key="ap_actor").input("김담당").run()
     next(b for b in at.button if b.label.startswith("목록에 넣기")).click().run()
     assert not at.exception, [e.message for e in at.exception]
     assert any("새 지원자 3명" in s.value for s in at.success)
-    aid = at.selectbox(key="ap_pick").value
+    aid = at.session_state["ap_pick"]                                    # 표에서 누르기 전에는 맨 위 대기 지원자가 열린다
+    assert aid == Store(_temp_store).applicants("대기")[0]["applicant_id"]
     at.checkbox(key=f"ap_q_{aid}").check()
     at.selectbox(key=f"ap_dong_{aid}").set_value("동탄2동")
     # 첫 지원자는 종일·월~금(주 45시간) → 그대로는 주 15시간을 넘어 승인되지 않는다
-    at.button(key=f"FormSubmitter:ap_form_{aid}-승인 저장").click().run()
+    at.button(key=f"ap_save_{aid}").click().run()
     assert any("15시간" in e.value for e in at.error), [e.value for e in at.error]
     for d in (1, 2, 3):
         at.selectbox(key=f"ap_wk_{aid}_{d}").set_value("쉼")
     at.selectbox(key=f"ap_wk_{aid}_4").set_value("오전")
-    at.button(key=f"FormSubmitter:ap_form_{aid}-승인 저장").click().run()
+    at.button(key=f"ap_save_{aid}").click().run()
     assert not at.exception, [e.message for e in at.exception]
     assert any("인력 W" in s.value for s in at.success), [s.value for s in at.success]
     wid = Store(_temp_store).applicants("승인")[0]["worker_id"]
@@ -192,7 +193,7 @@ def test_page_auto_imports_sheet_responses(_temp_store, monkeypatch):
     import adapters.google_sheet as gs
     from streamlit.testing.v1 import AppTest
     table = list(csv.reader(io.StringIO(SAMPLE.read_text(encoding="utf-8-sig"))))
-    again = list(table[1]); again[7] = "09:00~13:00"                     # 가상지원1이 시간을 바꿔 다시 제출
+    again = list(table[1]); again[7] = "09:00~13:00"                     # 김미정이 시간을 바꿔 다시 제출
     header, rows = table[0], table[1:3] + [table[3][:-1] + [""], again]  # 셋째 응답은 동의 없음
     sheet = {"rows": rows, "fail": False}
 
@@ -209,7 +210,7 @@ def test_page_auto_imports_sheet_responses(_temp_store, monkeypatch):
     assert not at.exception, [e.message for e in at.exception]
     st_ = Store(_temp_store)
     got = st_.applicants()
-    assert [a["name"] for a in got] == ["가상지원1", "가상지원2"] and {a["status"] for a in got} == {"대기"}
+    assert [a["name"] for a in got] == ["김미정", "박정숙"] and {a["status"] for a in got} == {"대기"}
     assert any("새 지원자 2명" in s.value for s in at.success), [s.value for s in at.success]
     assert any("확인이 필요한 응답 1줄" in w.value for w in at.warning)
     assert not st_.applicants("승인")                                     # 승인은 자동으로 하지 않는다
