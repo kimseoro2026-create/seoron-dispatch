@@ -15,7 +15,10 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 
 KST = ZoneInfo("Asia/Seoul")
-CACHE_NAME = "weather_forecast.csv"
+CACHE_NAME = "weather_forecast.csv"          # 저장소에 올리는 예보(python -m adapters.fetch weather)
+# 화면이 서버에서 새로 받은 예보는 git 밖 파일에 둔다(2026-12-07). 저장소 파일을 고치지 않아야
+# 서버에서 git pull 이 "로컬 변경" 때문에 멈추지 않는다.
+LIVE_NAME = "weather_forecast_live.csv"
 
 # 출처: 기상청 「단기예보 조회서비스 API 활용가이드」(261019, 공공데이터포털 참고문서) '코드값 정보'.
 # 항목명(단위). 가이드에 적힌 것만 옮겼다.
@@ -150,9 +153,10 @@ def fetch_forecast(client, lat: float, lon: float, now: dt.datetime | None = Non
     return items_to_frame(items, now.astimezone(KST).isoformat(timespec="seconds"))
 
 
-def save_cache(df: pd.DataFrame, raw_dir: str | Path) -> Path:
-    """임시 파일에 쓴 뒤 바꿔 끼운다(화면 여러 개가 동시에 받아도 반쯤 쓴 파일을 읽지 않게)."""
-    p = Path(raw_dir) / CACHE_NAME
+def save_cache(df: pd.DataFrame, raw_dir: str | Path, live: bool = False) -> Path:
+    """임시 파일에 쓴 뒤 바꿔 끼운다(화면 여러 개가 동시에 받아도 반쯤 쓴 파일을 읽지 않게).
+    live=True 면 git 밖 파일(LIVE_NAME)에 쓴다 — 화면의 새로 받기용."""
+    p = Path(raw_dir) / (LIVE_NAME if live else CACHE_NAME)
     tmp = p.with_name(p.name + ".tmp")
     df.to_csv(tmp, index=False, encoding="utf-8-sig")
     tmp.replace(p)
@@ -201,7 +205,7 @@ def refresh(raw_dir: str | Path, data_dir: str | Path, client=None,
         df = fetch_forecast(client, lat, lon, now)
     except Exception as e:      # noqa: BLE001 — 어떤 실패든 설명만 돌려주고 저장된 예보는 그대로 둔다
         return None, refresh_error_words(e)
-    save_cache(df, raw_dir)
+    save_cache(df, raw_dir, live=True)
     return df, None
 
 
@@ -210,9 +214,26 @@ def day_view(df: pd.DataFrame, day: dt.date) -> pd.DataFrame:
     return df[df["fcst_date"] == day.strftime("%Y%m%d")]
 
 
+def cache_path(raw_dir: str | Path) -> Path | None:
+    """저장소 파일과 화면에서 받은 파일 중 발표가 더 늦은 쪽. 둘 다 없으면 None."""
+    best, best_key = None, None
+    for name in (CACHE_NAME, LIVE_NAME):
+        p = Path(raw_dir) / name
+        if not p.exists():
+            continue
+        try:
+            d = pd.read_csv(p, dtype=str, usecols=["base_date", "base_time"], nrows=1)
+            key = str(d["base_date"].iloc[0]) + str(d["base_time"].iloc[0]).zfill(4)
+        except Exception:       # noqa: BLE001 — 읽을 수 없는 파일은 고르지 않는다
+            continue
+        if best_key is None or key >= best_key:     # 같으면 화면에서 받은 쪽
+            best, best_key = p, key
+    return best
+
+
 def load_cache(raw_dir: str | Path) -> pd.DataFrame | None:
-    p = Path(raw_dir) / CACHE_NAME
-    if not p.exists():
+    p = cache_path(raw_dir)
+    if p is None:
         return None
     return pd.read_csv(p, dtype=str)
 

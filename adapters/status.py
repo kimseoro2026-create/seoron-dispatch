@@ -100,7 +100,8 @@ def adapter_states(root: str | Path) -> list[dict]:
                  "last_update": _mtime(raw / "population.csv"), "period": period, "used_for": "가상 어르신 분포"})
 
     # 날씨 — 기상청 단기예보(저장된 실제 호출 결과로 판단)
-    wf = raw / "weather_forecast.csv"
+    from adapters import weather as _weather
+    wf = _weather.cache_path(raw) or raw / _weather.CACHE_NAME
     try:
         w = pd.read_csv(wf, dtype=str)
         st_, ev = "verified", (f"API로 받은 예보 {len(w)}행(발표 {w['base_date'].iloc[0]} {w['base_time'].iloc[0]}, "

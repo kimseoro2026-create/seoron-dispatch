@@ -210,6 +210,36 @@ def test_refresh_saves_new_forecast(tmp_path):
     assert saved["fcst_date"].tolist() == ["20261207"] and not (tmp_path / "weather_forecast.csv.tmp").exists()
 
 
+def test_refresh_writes_untracked_file_and_leaves_repo_file(tmp_path):
+    # 서버에서 git pull 이 막히지 않게: 화면 새로 받기는 저장소 파일을 건드리지 않는다
+    old = weather.items_to_frame(_items_for("20261115"), "2026-11-15T21:00:00+09:00")
+    repo_file = weather.save_cache(old, tmp_path)
+    before = repo_file.read_bytes()
+
+    class C:
+        def call_all_pages(self, *a, **k):
+            return _items_for("20261207")
+    weather.refresh(tmp_path, _region(tmp_path), client=C(), now=dt.datetime(2026, 12, 7, 15, tzinfo=KST))
+    assert repo_file.read_bytes() == before
+    assert (tmp_path / weather.LIVE_NAME).exists()
+    assert weather.load_cache(tmp_path)["fcst_date"].tolist() == ["20261207"]
+
+
+def test_load_cache_prefers_later_issue(tmp_path):
+    # 저장소 파일이 더 새 발표면(예: PC에서 받아 push) 그쪽을 쓴다
+    weather.save_cache(weather.items_to_frame(_items_for("20261207"), "x"), tmp_path, live=True)
+    weather.save_cache(weather.items_to_frame(_items_for("20261208"), "x"), tmp_path)
+    assert weather.load_cache(tmp_path)["fcst_date"].tolist() == ["20261208"]
+    assert weather.cache_path(tmp_path).name == weather.CACHE_NAME
+    assert weather.cache_path(tmp_path / "없음") is None
+
+
+def test_gitignore_excludes_live_weather_file():
+    import subprocess
+    r = subprocess.run(["git", "check-ignore", "-q", "data/raw/" + weather.LIVE_NAME], capture_output=True)
+    assert r.returncode == 0
+
+
 def test_refresh_failure_keeps_old_cache_and_explains_firewall(tmp_path):
     old = weather.items_to_frame(_items_for("20261115"), "2026-11-15T21:00:00+09:00")
     weather.save_cache(old, tmp_path)

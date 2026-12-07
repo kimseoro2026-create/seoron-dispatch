@@ -2410,3 +2410,11 @@ AI 46건→43건이 된 것은 실행할 수 없던 중복 배정 3건이 빠진
   목록에 없으면 '심평원에서 실시간 찾기'(접힌 칸)로 찾아 같은 고르기 칸에 '실시간 검색' 표시로 넣는다.
 - 브라우저 자동 번역이 화면 문구를 망가뜨림(사용자 캡처) → 모든 화면에 번역 안 함 표시(translate=no, notranslate meta).
 - 남은 일: 서버에 새 코드 반영(`git pull && systemctl restart seoron`), 12/10 코드 확정, 기획서에 본·예비 링크, 심사 후 서버·옛 Micro 반납.
+
+## 2026-12-07 서버 git pull 이 날씨 파일 때문에 멈추던 문제
+
+- 증상: 서버에서 `git pull` 이 "data/raw/weather_forecast.csv 로컬 변경" 으로 멈춤. 원인: 화면 날씨 새로 받기가 저장소에 올라간 파일을 덮어썼다.
+- 바꾼 것: 화면 새로 받기는 `data/raw/weather_forecast_live.csv`(.gitignore)에 저장. 읽을 때는 저장소 파일과 이 파일 중 발표가 늦은 쪽
+  (`weather.cache_path`). `python -m adapters.fetch weather` 는 그대로 저장소 파일을 고친다(예비 링크용 push). 데이터 출처 표도 같은 파일을 본다.
+- 테스트: 새로 받기가 저장소 파일을 건드리지 않음, 늦은 발표 우선, .gitignore 확인.
+- 서버에는 이번 한 번만 `git checkout -- data/raw/weather_forecast.csv` 가 필요할 수 있고, 그 뒤로는 `git pull` 만으로 반영된다.

@@ -151,6 +151,10 @@ systemctl status caddy --no-pager
 | 앱 다시 켜기 | 멈췄을 때 | `systemctl restart seoron` |
 | 접속 확인 | 심사 기간 하루 한 번 | 휴대폰으로 링크 열기 |
 
+- 화면이 받은 날씨 예보는 `data/raw/weather_forecast_live.csv`(git 밖)에 저장된다. 그래서 `git pull`이 "로컬 변경" 때문에 멈추지 않는다.
+- 이 수정(2026-12-07) 전 코드로 받은 예보가 남아 있어 한 번 더 멈추면, 그때만
+  `git checkout -- data/raw/weather_forecast.csv && git pull && systemctl restart seoron`
+
 ## 7. 끝나면
 
 - 계속 쓰지 않으면 `rm /root/seoron-dispatch/.env /root/seoron-dispatch/.streamlit/secrets.toml` 후 콘솔에서 **서버와 공인 IP를 둘 다** 반납한다.
