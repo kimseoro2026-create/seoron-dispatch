@@ -183,53 +183,64 @@ else:
 hospital = None            # {hospital_id, name, class_name, address, lat, lon, new}
 if escort:
     st.markdown("#### ⑤ 어느 병원")
-    q = st.text_input("병원 이름", key=k("hq"), placeholder="예: 동탄성심 (일부만 적어도 됩니다)")
+    # 2026-12-07: 적는 대로 바로 좁혀지게(엔터 없이) — 미리 받은 목록 전체를 한 번에 넣은 고르기 칸.
+    # Streamlit 고르기 칸은 적은 글자를 순서대로 포함하는 항목만 남긴다(예: '동탄성심', '한림동탄').
     cands: dict[str, dict] = {}
-    if len(q.strip()) >= 2:
-        local = hos[hos["name"].str.contains(q.strip(), regex=False, na=False)]
-        for r in local.head(30).itertuples():
+    for r in hos.itertuples():
+        cands[r.hospital_id] = {"hospital_id": r.hospital_id, "name": r.name, "class_name": r.class_name,
+                                "address": r.address, "lat": r.lat, "lon": r.lon, "new": False}
+    for p in places:
+        if p["kind"] == "hospital":
+            cands[p["item_id"]] = {**{kk: p.get(kk) for kk in ("name", "class_name", "address", "lat", "lon")},
+                                   "hospital_id": p["item_id"], "new": False}
+    wide, wide_meta = _hospitals_wide()
+    for r in wide.itertuples():
+        if r.hospital_id not in cands:
             cands[r.hospital_id] = {"hospital_id": r.hospital_id, "name": r.name, "class_name": r.class_name,
-                                    "address": r.address, "lat": r.lat, "lon": r.lon, "new": False}
-        for p in places:
-            if p["kind"] == "hospital" and q.strip() in p["name"]:
-                cands[p["item_id"]] = {**{kk: p.get(kk) for kk in ("name", "class_name", "address", "lat", "lon")},
-                                       "hospital_id": p["item_id"], "new": False}
-        wide, wide_meta = _hospitals_wide()
-        for r in wide[wide["name"].str.contains(q.strip(), regex=False, na=False)].head(60).itertuples():
-            if r.hospital_id not in cands:
-                cands[r.hospital_id] = {"hospital_id": r.hospital_id, "name": r.name, "class_name": r.class_name,
-                                        "address": r.address, "lat": r.lat, "lon": r.lon, "new": True,
-                                        "source": "hira_list"}
-        if wide_meta:
-            st.caption(f"동탄 권역 병원과, 미리 받아 둔 주변 병원(반경 {wide_meta['radius_m'] // 1000}km, "
-                       f"{wide_meta['saved']:,}곳, {wide_meta['fetched_at']} 기준)에서 찾습니다.")
-        api_key = f"rf_api_{q.strip()}"
-        if st.button("그래도 없으면 심평원에서 실시간 찾기", key=k("hapi")):
+                                    "address": r.address, "lat": r.lat, "lon": r.lon, "new": True,
+                                    "source": "hira_list"}
+    api_key = k("api_hits")
+    for h in st.session_state.get(api_key, []):
+        cands.setdefault(h["hospital_id"], {**h, "new": True, "source": "hira_api"})
+    def _area(addr) -> str:
+        """주소에서 구(없으면 시·군) 이름. 앞에 붙여 두면 '동탄한림'처럼 지역부터 적어도 찾아진다."""
+        toks = str(addr or "").split()
+        for end in ("구", "시", "군"):
+            hit = next((x for x in toks[1:4] if x.endswith(end)), None)
+            if hit:
+                return f"[{hit}] "
+        return ""
+
+    hid = st.selectbox("병원 고르기", list(cands), index=None, key=k("hpick"),
+                       format_func=lambda i: f"{_area(cands[i]['address'])}{cands[i]['name']} · {cands[i]['class_name']} · "
+                                             f"{cands[i]['address']}" + ({"hira_list": " · 권역 밖", "hira_api": " · 실시간 검색"}
+                                                                     .get(cands[i].get("source"), "")),
+                       placeholder="병원 이름을 적으면 바로 좁혀집니다 (예: 동탄성심)")
+    hospital = cands.get(hid) if hid else None
+    if hospital and hospital["new"]:
+        st.caption("권역 밖 병원일 수 있어요. 이동시간은 좌표로 계산한 **대략값**입니다.")
+    if wide_meta:
+        st.caption(f"동탄 권역 병원과, 미리 받아 둔 주변 병원(반경 {wide_meta['radius_m'] // 1000}km, "
+                   f"{wide_meta['saved']:,}곳, {wide_meta['fetched_at']} 기준) {len(cands):,}곳에서 찾습니다.")
+    with st.expander("목록에 없으면: 심평원에서 실시간 찾기"):
+        q = st.text_input("병원 이름", key=k("hq"), placeholder="예: 동탄성심 (두 글자 이상)")
+        if st.button("심평원에서 실시간 찾기", key=k("hapi"), disabled=len(q.strip()) < 2):
             from adapters.hospital_search import search_hospitals
-            with st.spinner("심평원 병원 목록에서 찾는 중…"):
-                st.session_state[api_key] = search_hospitals(q.strip())
-        res = st.session_state.get(api_key)
+            with st.spinner("심평원 병원 목록에서 찾는 중… (플랫폼 응답이 느리면 25초까지 걸립니다)"):
+                res = search_hospitals(q.strip())
+            st.session_state[k("api_last")] = res
+            if res.ok:
+                seen = {h["hospital_id"] for h in st.session_state.get(api_key, [])}
+                st.session_state[api_key] = st.session_state.get(api_key, []) + [
+                    h for h in res.hospitals if h["hospital_id"] not in seen]
+                st.rerun()
+        res = st.session_state.get(k("api_last"))
         if res is not None:
             if not res.ok:
                 st.error(res.error)
             else:
                 st.caption(f"심평원 검색 결과 {res.total if res.total is not None else len(res.hospitals)}곳 중 "
-                           f"좌표가 있는 {len(res.hospitals)}곳을 보여 줍니다.")
-                for h in res.hospitals:
-                    cands.setdefault(h["hospital_id"], {**h, "new": True, "source": "hira_api"})
-        if cands:
-            hid = st.selectbox("병원 고르기", list(cands), index=None, key=k("hpick"),
-                               format_func=lambda i: f"{cands[i]['name']} · {cands[i]['class_name']} · "
-                                                     f"{cands[i]['address']}" + ({"hira_list": " · 권역 밖", "hira_api": " · 실시간 검색"}
-                                                                             .get(cands[i].get("source"), "")),
-                               placeholder=f"{len(cands)}곳 중에서 주소를 보고 고르세요")
-            hospital = cands.get(hid) if hid else None
-            if hospital and hospital["new"]:
-                st.caption("권역 밖 병원일 수 있어요. 이동시간은 좌표로 계산한 **대략값**입니다.")
-        else:
-            st.info("목록에 같은 이름이 없습니다. 이름을 줄여 적어 보거나(예: ‘성심’), **실시간 찾기**를 눌러 보세요.")
-    else:
-        st.caption("병원 이름을 두 글자 이상 적으면 찾아 줍니다.")
+                           f"좌표가 있는 {len(res.hospitals)}곳을 위 '병원 고르기'에 넣었습니다(‘실시간 검색’ 표시).")
 
 with st.expander("더 적을 것 (선택)"):
     discharged = st.date_input("최근 실제 퇴원한 날", value=None, max_value=d_max, key=k("dis"), format="YYYY-MM-DD",

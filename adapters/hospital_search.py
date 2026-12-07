@@ -54,7 +54,10 @@ def search_hospitals(name: str, client: PlatformClient | None = None) -> SearchR
             return SearchResult(ok=False, error=f"병원 검색 API가 결과 대신 {kind}을 보냈습니다"
                                                 f" (형식: {getattr(e, 'content_type', '') or '없음'}, "
                                                 f"앞부분: {head[:80] or '없음'}).")
-        msg = {"timeout": "병원 검색 API가 제때 응답하지 않았습니다.",
+        msg = {"timeout": "심평원(플랫폼) 병원 검색이 25초 안에 응답하지 않았습니다. 병원 이름을 더 길게 적거나 "
+                          "잠시 뒤 다시 찾아 주세요.",
+               "server": "심평원(플랫폼) 서버가 지금 느려 응답하지 못했습니다(HTTP 5xx). 짧은 이름(예: ‘동탄’)은 "
+                         "결과가 많아 더 느립니다. 병원 이름을 더 길게 적거나 잠시 뒤 다시 찾아 주세요.",
                "rate_limited": "병원 검색 API 호출이 너무 잦습니다. 잠시 뒤 다시 찾아 주세요.",
                "auth": "병원 검색 API 인증에 실패했습니다.", "forbidden": "병원 검색 API 사용 권한이 없습니다."}
         return SearchResult(ok=False, error=msg.get(e.kind, f"병원 검색 API 호출에 실패했습니다({e.kind})."))

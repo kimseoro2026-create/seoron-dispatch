@@ -67,8 +67,7 @@ def test_escort_form_window_from_appointment_and_discharge_priority(_temp_store)
     at.date_input[0].set_value(day).run()
     at.time_input[0].set_value(dt.time(10, 30)).run()            # 예약 시각
     at.number_input[0].set_value(90).run()
-    next(t for t in at.text_input if t.label == "병원 이름").input(dup["name"]).run()
-    pick = next(s for s in at.selectbox if s.label == "병원 고르기")
+    pick = next(s for s in at.selectbox if s.label == "병원 고르기")   # 적는 대로 좁혀지는 칸(목록 전체가 들어 있다)
     pick.set_value(dup["hospital_id"]).run()
     at.date_input[1].set_value(day - dt.timedelta(days=3)).run()   # 실제 퇴원 3일 뒤
     _who(at)
@@ -104,7 +103,7 @@ def test_new_beneficiary_and_api_hospital_flow_into_day(_temp_store, monkeypatch
     at.time_input[0].set_value(dt.time(11, 0)).run()
     at.number_input[0].set_value(60).run()
     next(t for t in at.text_input if t.label == "병원 이름").input("방주").run()
-    _btn(at, "그래도 없으면 심평원에서 실시간 찾기").click().run()
+    _btn(at, "심평원에서 실시간 찾기").click().run()
     next(s for s in at.selectbox if s.label == "병원 고르기").set_value("TESTYKIHO1").run()
     _btn(at, "확인했어요 → 배정에 넣기").click().run()
     assert not at.exception, [e.message for e in at.exception]
@@ -132,7 +131,7 @@ def test_api_search_failure_is_shown_not_hidden(_temp_store, monkeypatch):
     at = _form().run()
     at.radio[0].set_value("병원동행").run()
     next(t for t in at.text_input if t.label == "병원 이름").input("없는병원이름").run()
-    _btn(at, "그래도 없으면 심평원에서 실시간 찾기").click().run()
+    _btn(at, "심평원에서 실시간 찾기").click().run()
     assert any("제때 응답하지" in e.value for e in at.error)
 
 
@@ -237,7 +236,6 @@ def test_wide_list_hospital_is_found_without_api(_temp_store):
     at.date_input[0].set_value(day).run()
     at.time_input[0].set_value(dt.time(11, 0)).run()
     at.number_input[0].set_value(60).run()
-    next(t for t in at.text_input if t.label == "병원 이름").input(outside["name"]).run()
     next(s for s in at.selectbox if s.label == "병원 고르기").set_value(outside["hospital_id"]).run()
     _who(at)
     _btn(at, "확인했어요 → 배정에 넣기").click().run()
@@ -246,3 +244,25 @@ def test_wide_list_hospital_is_found_without_api(_temp_store):
     s = Store(_temp_store)
     assert [p["location_source"] for p in s.places()] == ["hira_list"]
     assert s.ready_requests()[0]["hospital_node"] == f"HOSP:{outside['hospital_id']}"
+
+
+def test_hospital_pick_lists_everything_without_typing(_temp_store):
+    """병원 고르기 칸에 권역·미리 받은 목록이 처음부터 들어 있어, 엔터 없이 적는 대로 좁혀진다."""
+    at = _form().run()
+    at.radio[0].set_value("병원동행").run()
+    pick = next(s for s in at.selectbox if s.label == "병원 고르기")
+    region = pd.read_csv(ROOT / "data/processed/hospitals.csv", dtype={"hospital_id": str})
+    assert len(pick.options) >= len(region)                        # 이름을 적기 전부터 전체 목록
+    assert next(b for b in at.button if b.label == "심평원에서 실시간 찾기").disabled   # 이름 전엔 꺼짐
+
+
+@pytest.mark.parametrize("kind, word", [("timeout", "25초"), ("server", "느려")])
+def test_hospital_search_slow_platform_words(kind, word):
+    from adapters.hospital_search import search_hospitals
+    from f0.apiclient import ApiCallError
+
+    class C:
+        def fetch_body(self, *a, **k):
+            raise ApiCallError(kind, "x", 503 if kind == "server" else None)
+    r = search_hospitals("동탄", client=C())
+    assert not r.ok and word in r.error

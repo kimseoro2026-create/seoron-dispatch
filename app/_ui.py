@@ -43,6 +43,11 @@ def inject_css() -> None:
 .so-lb {{font-size:0.82rem;opacity:0.75;text-align:right;}}
 .so-sub {{font-size:0.75rem;opacity:0.6;text-align:right;}}
 </style>""", unsafe_allow_html=True)
+    # 2026-12-07: 브라우저 자동 번역이 한국어 화면을 다시 번역해 뜻이 망가졌다(심사 화면 캡처). 번역하지 않게 표시.
+    st.html("<script>(function(){var d=document.documentElement;d.setAttribute('translate','no');"
+            "d.classList.add('notranslate');if(!document.querySelector('meta[name=google]')){"
+            "var m=document.createElement('meta');m.name='google';m.content='notranslate';"
+            "document.head.appendChild(m);}})();</script>", unsafe_allow_javascript=True)
 
 
 def kpi_cards(cards: list[dict]) -> None:

@@ -39,8 +39,10 @@ hospital_search:         # 같은 병원기본목록 API 를 병원 이름으로
     pageNo: 1
     numOfRows: 30        # 화면에 보여 줄 후보 수
     yadmNm: "{name}"     # 병원명(일부만 적어도 찾음)
-  timeout_sec: 15        # 화면에서 기다리는 호출이라 짧게
-  retries: 1
+  # 2026-12-07: 플랫폼 응답이 10~15초 걸리고 15초쯤에서 플랫폼이 HTTP 503 을 낸다(PC·국내 서버 모두 재현).
+  # 15초로 끊으면 13~15초에 오는 응답을 놓친다. 25초 한 번만 기다린다(다시 시도하면 화면 대기가 두 배).
+  timeout_sec: 25
+  retries: 0
   retry_backoff_sec: 2
   total_count_field: "totalCount"
 
