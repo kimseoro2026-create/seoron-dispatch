@@ -4,7 +4,7 @@
       → 복지사가 자격증(또는 경력)을 직접 확인 → 승인하면 인력·근무의 인력 목록에 등록(다음 계산부터 배정 후보).
 AI 는 자격을 판정하지 않는다. 승인 전에는 배정에 쓰지 않는다. 출발 위치는 고른 동의 중심(대략 위치)이다.
 
-화면 구성(12/7): 요약 숫자 → [처리자 · 응답 불러오기] 한 줄 → 상태 필터 + 지원자 표 → 표에서 고른 지원자 카드(승인·보류·반려).
+화면 구성(12/7): 요약 숫자 → [시트 연동 상태 · 응답 불러오기] 한 줄 → 상태 필터 + 지원자 표 → 표에서 고른 지원자 카드(승인·보류·반려).
 설명 문장은 ⓘ 도움말로 옮기고, 경고는 문제가 있을 때만 보인다. 계산·저장 방식은 바꾸지 않았다.
 """
 from __future__ import annotations
@@ -22,6 +22,7 @@ import pandas as pd
 import streamlit as st
 
 from adapters.google_sheet import SheetError, read_values, service_email, settings
+from app._auth import current_user
 from app._ui import info_strip, page_css, stat_cards
 from intake.applicants import (QUALS, SLOT_KO, WEEKDAY_KO, mask_phone, parse_csv, parse_rows,
                                worker_profile)
@@ -166,10 +167,10 @@ def _sheet_panel() -> None:
         st.rerun()                     # 목록·숫자 카드까지 새로 그린다
 
 
-# ── 처리자 · 응답 불러오기 한 줄 ─────────────────────────────────────────
-bar_who, bar_sync, bar_imp = st.columns([2, 3, 1.2], vertical_alignment="bottom")
-who = bar_who.text_input("처리자", key="ap_actor", placeholder="담당자 이름",
-                         help="불러오기·승인 기록에 남습니다.")
+# ── 응답 불러오기 한 줄 ──────────────────────────────────────────────────
+# 처리자 칸은 두지 않는다(12/7, 복지관에서 접속해 쓰므로). 기록에는 로그인 아이디, 없으면 '복지관'을 남긴다.
+who = current_user() or "복지관"
+bar_sync, bar_imp = st.columns([5, 1.2], vertical_alignment="center")
 with bar_sync:
     if cfg:
         st.fragment(_sheet_panel, run_every=AUTO_EVERY_SEC if st.session_state.get("ap_auto", True) else None)()
@@ -206,9 +207,8 @@ with bar_imp.popover("응답 불러오기", icon=":material/download:", width="s
             st.dataframe(preview, hide_index=True, width="stretch")
             n_new = len({d["phone"] for d in ok if d["phone"] not in have})   # 같은 연락처 여러 줄은 한 명
             key = f"ap_import_{file_hash(repr(ok).encode('utf-8'))[:8]}"
-            if st.button(f"목록에 넣기 (새 지원자 {n_new}명)", disabled=not ok or not who.strip(), key=key,
-                         type="primary" if n_new else "secondary", width="stretch",
-                         help=None if who.strip() else "처리자 이름을 먼저 적어 주세요."):
+            if st.button(f"목록에 넣기 (새 지원자 {n_new}명)", disabled=not ok, key=key,
+                         type="primary" if n_new else "secondary", width="stretch"):
                 res = store.import_applicants(ok, actor=who.strip(), source=src_name)
                 st.session_state["ap_flash"] = (f"새 지원자 {res['new']}명을 목록에 넣었습니다"
                                                 + (f" (내용 갱신 {res['updated']}명)" if res["updated"] else "") + ".")
@@ -310,8 +310,6 @@ with st.container(border=True, key="ap_card"):
 
 if submitted:
     try:
-        if not who.strip():
-            raise ValueError("위의 '처리자'에 이름을 적어 주세요")
         if decision == "승인":
             if not dong:
                 raise ValueError("출발 위치(동)를 골라 주세요")

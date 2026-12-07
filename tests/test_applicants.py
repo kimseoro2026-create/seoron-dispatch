@@ -154,7 +154,6 @@ def test_page_flow_example_import_approve_then_worker_list(_temp_store):
     at.run()
     assert not at.exception, [e.message for e in at.exception]
     at.radio(key="ap_src").set_value("예시 응답").run()
-    at.text_input(key="ap_actor").input("김담당").run()
     next(b for b in at.button if b.label.startswith("목록에 넣기")).click().run()
     assert not at.exception, [e.message for e in at.exception]
     assert any("새 지원자 3명" in s.value for s in at.success)
