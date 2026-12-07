@@ -9,6 +9,7 @@ AI 는 자격을 판정하지 않는다. 승인 전에는 배정에 쓰지 않�
 """
 from __future__ import annotations
 
+import re
 import sys
 import time
 from pathlib import Path
@@ -87,7 +88,14 @@ def _area(a: dict) -> str:
 
 
 def _date(s: str | None) -> str:
-    return str(s or "")[:16].replace("T", " ")
+    """'2026. 12. 1 오후 2:40:51'(구글 폼) 또는 '2026-12-01T14:40:51' → '12/1 14:40'."""
+    t = str(s or "").strip()
+    m = re.match(r"(\d{4})\D+(\d{1,2})\D+(\d{1,2})\D*?(오전|오후)?\s*(\d{1,2}):(\d{2})", t)
+    if not m:
+        return t[:16]
+    _, mo, d, ampm, h, mi = m.groups()
+    h = int(h) % 12 + (12 if ampm == "오후" else 0) if ampm else int(h)
+    return f"{int(mo)}/{int(d)} {h:02d}:{mi}"
 
 
 # ── 맨 위: 제목 + 요약 숫자 ───────────────────────────────────────────────
@@ -187,12 +195,15 @@ with bar_imp.popover("응답 불러오기", icon=":material/download:", width="s
         else:
             ok = [r.data for r in parsed.rows if r.data]
             have = {a["phone"]: a["status"] for a in apps}
-            st.dataframe(pd.DataFrame([{
+            preview = pd.DataFrame([{
+                "이름": r.data["name"] if r.data else f"{r.line}줄",
                 "결과": ("⚠️ 오류" if r.errors else ("새 지원자" if r.data["phone"] not in have
                                                   else f"이미 있음({have[r.data['phone']]})")),
-                "이름": r.data["name"] if r.data else "", "제출": r.data["submitted_at"] if r.data else "",
                 "확인할 내용": " / ".join(r.errors),
-            } for r in parsed.rows]), hide_index=True, width="stretch")
+            } for r in parsed.rows])
+            if not preview["확인할 내용"].any():
+                preview = preview.drop(columns="확인할 내용")      # 오류가 없으면 칸을 숨긴다
+            st.dataframe(preview, hide_index=True, width="stretch")
             n_new = len({d["phone"] for d in ok if d["phone"] not in have})   # 같은 연락처 여러 줄은 한 명
             key = f"ap_import_{file_hash(repr(ok).encode('utf-8'))[:8]}"
             if st.button(f"목록에 넣기 (새 지원자 {n_new}명)", disabled=not ok or not who.strip(), key=key,
