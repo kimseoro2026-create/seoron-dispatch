@@ -376,27 +376,59 @@ if _tf is not None:
         st.caption(f"바쁜 날(요청이 인력 근무시간의 90%) · {_tbreak} · 날마다 요청 조합 {int(_t['n_seeds'].max())}가지 평균 · "
                    "자세한 비교는 '효과 요약'", help=f"자료 파일: {_tf.name}")
 
-# 날씨(기상청 단기예보, 참고) — 저장된 실제 호출 결과만 읽는다. 화면을 열 때 외부로 호출하지 않는다.
+# 날씨(기상청 단기예보, 참고). 2026-12-07: 실제 오늘·내일 예보를 늘 보여 API 동작을 확인할 수 있게 했다.
+# 저장된 예보가 지났으면 화면을 연 사람마다 한 번 기상청에서 새로 받고, '지금 새로 받기' 단추도 둔다.
+# 실패하면 저장된 예보를 그대로 두고 실패 이유를 보여 준다(해외 서버는 플랫폼 방화벽에 막힘).
+import datetime as _dt  # noqa: E402
+import os as _os  # noqa: E402
+
 from adapters import weather as _weather  # noqa: E402
 
-with st.expander("날씨 예보 (기상청 단기예보, 참고)"):
-    _wf = _weather.load_cache(ROOT / "data" / "raw")
+with st.expander("날씨 예보 (기상청 단기예보 · 실제 오늘·내일)", expanded=True):
+    _raw, _proc = ROOT / "data" / "raw", ROOT / "data" / "processed"
+    _wf = _weather.load_cache(_raw)
+    _live_ok = _os.environ.get("SEORON_NO_LIVE_API") != "1"
+    _auto = _live_ok and _weather.needs_refresh(_wf) and not st.session_state.get("weather_auto_tried")
+    _clicked = st.button("기상청에서 지금 새로 받기", key="weather_refresh", disabled=not _live_ok,
+                         help="기상청 단기예보 API를 지금 한 번 부릅니다. 실패하면 저장된 예보를 그대로 둡니다.")
+    if _auto or _clicked:
+        st.session_state["weather_auto_tried"] = True
+        with st.spinner("기상청 단기예보 API를 부르는 중…"):
+            _new, _err = _weather.refresh(_raw, _proc)
+        st.session_state["weather_result"] = (_err is None, _err, _dt.datetime.now(_weather.KST).strftime("%H:%M"))
+        if _new is not None:
+            _wf = _new
+    _res = st.session_state.get("weather_result")
+    if _res:
+        _ok, _err, _at = _res
+        if _ok:
+            st.success(f"{_at}에 기상청 단기예보 API에서 방금 받은 예보입니다(실시간 호출 성공).")
+        else:
+            st.warning(f"{_at} 새로 받기 실패: {_err} 아래는 저장해 둔 예보입니다.")
     if _wf is None or _wf.empty:
-        st.info("저장된 예보가 없습니다. `python -m adapters.fetch weather` 로 받으면 여기에 보입니다.")
+        st.info("저장된 예보가 없습니다.")
     else:
-        _key = date.replace("-", "")
-        _lo, _hi = _wf["fcst_date"].min(), _wf["fcst_date"].max()
         st.caption(f"발표 {_wf['base_date'].iloc[0]} {_wf['base_time'].iloc[0]} · 격자 {_wf['nx'].iloc[0]},"
                    f"{_wf['ny'].iloc[0]}(가상 권역 중심, 동탄구) · 받은 시각 {str(_wf['fetched_at'].iloc[0])[:16].replace('T', ' ')}")
         _fresh = _weather.freshness_words(_weather.freshness(_wf))
         if _fresh:
             st.warning(_fresh)
-        _day = _wf[_wf["fcst_date"] == _key]
-        if _day.empty:
-            st.warning(f"고른 날짜 {date}는 예보 범위({_lo}~{_hi}) 밖이라 날씨를 보여줄 수 없습니다. "
-                       "가상 서비스일은 미래 날짜라 실제 예보와 맞지 않습니다. 아래는 가장 가까운 실제 예보입니다.")
-            _day = _wf[_wf["fcst_date"] == _lo]
-        st.dataframe(_weather.by_time(_day), width="stretch", hide_index=True)
+        _today = _dt.datetime.now(_weather.KST).date()
+        for _lbl, _d in (("오늘", _today), ("내일", _today + _dt.timedelta(days=1))):
+            st.markdown(f"**{_lbl} ({_d.month}/{_d.day})**")
+            _v = _weather.day_view(_wf, _d)
+            if _v.empty:
+                st.caption(f"{_lbl} 예보가 저장돼 있지 않습니다.")
+            else:
+                st.dataframe(_weather.by_time(_v), width="stretch", hide_index=True)
+        _sel = _dt.date.fromisoformat(date)
+        if _sel not in (_today, _today + _dt.timedelta(days=1)):
+            _v = _weather.day_view(_wf, _sel)
+            if _v.empty:
+                st.caption(f"고른 날짜 {date}의 예보는 없습니다(예보는 발표일부터 약 사흘 뒤까지만 나옵니다).")
+            else:
+                st.markdown(f"**고른 날짜 ({_sel.month}/{_sel.day})**")
+                st.dataframe(_weather.by_time(_v), width="stretch", hide_index=True)
         st.caption("값은 기상청이 보낸 그대로이고, 하늘상태·강수형태만 기상청 활용가이드의 코드표대로 말로 바꿨습니다. "
                    "날씨는 주의 표시용이며 배정 계산·일정 변경에 쓰지 않습니다.")
 

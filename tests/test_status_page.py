@@ -49,3 +49,23 @@ def test_status_flow(_temp_store):
     total = sum(int(m.value.rstrip("건")) for m in st_page.metric)
     table = _table(st_page)
     assert len(table) == total and all(v.startswith("병원동행") for v in table["서비스"])
+
+
+def test_weather_shows_real_today_and_tomorrow_without_live_call(_temp_store):
+    """날씨 칸은 실제 오늘·내일 제목을 늘 보이고, 테스트(SEORON_NO_LIVE_API=1)에서는 외부 호출 단추를 끈다."""
+    import datetime as dt
+
+    from streamlit.testing.v1 import AppTest
+
+    from adapters import weather
+    page = AppTest.from_file(str(ROOT / "app" / "status_board.py"), default_timeout=120)
+    page.run()
+    assert not page.exception, [e.message for e in page.exception]
+    today = dt.datetime.now(weather.KST).date()
+    md = " ".join(m.value for m in page.markdown)
+    assert f"오늘 ({today.month}/{today.day})" in md
+    tomorrow = today + dt.timedelta(days=1)
+    assert f"내일 ({tomorrow.month}/{tomorrow.day})" in md
+    btn = next(b for b in page.button if b.label == "기상청에서 지금 새로 받기")
+    assert btn.disabled
+    assert "weather_result" not in page.session_state

@@ -184,3 +184,59 @@ def test_freshness_words():
     assert "새 발표" in weather.freshness_words({"state": "stale", "age_hours": 9.5, "newer_base": ("20261116", "1400")})
     assert "지난" in weather.freshness_words({"state": "expired", "age_hours": 146.0, "newer_base": ("20261116", "0500")})
     assert "확인할 수 없" in weather.freshness_words({"state": "unknown", "age_hours": None, "newer_base": None})
+
+
+# ── 날씨 새로 받기(2026-12-07): 화면에서 오늘·내일 실제 예보로 API 동작을 확인 ─────────────
+def _region(tmp_path):
+    d = tmp_path / "proc"
+    d.mkdir()
+    (d / "beneficiaries.csv").write_text("beneficiary_id,lat,lon\nB1,37.19,127.10\n", encoding="utf-8")
+    return d
+
+
+def _items_for(day: str):
+    return [{"baseDate": day, "baseTime": "1400", "fcstDate": day, "fcstTime": "1500", "category": "TMP",
+             "fcstValue": "13", "nx": "62", "ny": "119"}]
+
+
+def test_refresh_saves_new_forecast(tmp_path):
+    class C:
+        def call_all_pages(self, *a, **k):
+            return _items_for("20261207")
+    now = dt.datetime(2026, 12, 7, 15, tzinfo=KST)
+    df, err = weather.refresh(tmp_path, _region(tmp_path), client=C(), now=now)
+    assert err is None and len(df) == 1
+    saved = weather.load_cache(tmp_path)
+    assert saved["fcst_date"].tolist() == ["20261207"] and not (tmp_path / "weather_forecast.csv.tmp").exists()
+
+
+def test_refresh_failure_keeps_old_cache_and_explains_firewall(tmp_path):
+    old = weather.items_to_frame(_items_for("20261115"), "2026-11-15T21:00:00+09:00")
+    weather.save_cache(old, tmp_path)
+
+    class C:
+        def call_all_pages(self, *a, **k):
+            e = ApiCallError("invalid_response", "본문을 읽을 수 없음")
+            e.body_head = "<html>The request / response that are contrary to the Web firewall"
+            raise e
+    df, err = weather.refresh(tmp_path, _region(tmp_path), client=C(),
+                              now=dt.datetime(2026, 12, 7, 15, tzinfo=KST))
+    assert df is None and "방화벽" in err
+    assert weather.load_cache(tmp_path)["fcst_date"].tolist() == ["20261115"]   # 지우거나 덮지 않음
+
+
+@pytest.mark.parametrize("exc, word", [
+    (ApiNotConfigured("x"), "인증키"), (ApiCallError("timeout", "x"), "제때"), (ApiCallError("auth", "x"), "인증에 실패"),
+    (ApiCallError("network", "x"), "연결하지"),
+])
+def test_refresh_error_words(exc, word):
+    assert word in weather.refresh_error_words(exc)
+
+
+def test_needs_refresh_and_day_view():
+    assert weather.needs_refresh(None)
+    df = _wf("20261207", "1400", [("20261207", "1500"), ("20261208", "0600")])
+    assert not weather.needs_refresh(df, dt.datetime(2026, 12, 7, 15, 0, tzinfo=KST))
+    assert weather.needs_refresh(df, dt.datetime(2026, 12, 7, 17, 30, tzinfo=KST))     # 17시 발표가 나옴
+    assert weather.day_view(df, dt.date(2026, 12, 8))["fcst_time"].tolist() == ["0600"]
+    assert weather.day_view(df, dt.date(2026, 12, 9)).empty

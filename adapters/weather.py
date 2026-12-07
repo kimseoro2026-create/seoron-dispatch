@@ -151,9 +151,63 @@ def fetch_forecast(client, lat: float, lon: float, now: dt.datetime | None = Non
 
 
 def save_cache(df: pd.DataFrame, raw_dir: str | Path) -> Path:
+    """임시 파일에 쓴 뒤 바꿔 끼운다(화면 여러 개가 동시에 받아도 반쯤 쓴 파일을 읽지 않게)."""
     p = Path(raw_dir) / CACHE_NAME
-    df.to_csv(p, index=False, encoding="utf-8-sig")
+    tmp = p.with_name(p.name + ".tmp")
+    df.to_csv(tmp, index=False, encoding="utf-8-sig")
+    tmp.replace(p)
     return p
+
+
+# ── 화면에서 새로 받기(2026-12-07): 심사위원·담당자가 '오늘·내일' 실제 예보로 API 동작을 확인할 수 있게 ──
+def needs_refresh(df: pd.DataFrame | None, now: dt.datetime | None = None) -> bool:
+    """저장된 예보가 없거나, 더 새 발표가 나왔거나, 예보 시각이 모두 지났으면 True."""
+    return df is None or df.empty or freshness(df, now)["state"] != "current"
+
+
+def refresh_error_words(e: Exception) -> str:
+    """새로 받기 실패를 담당자가 읽을 말로. 키·요청 원문은 넣지 않는다."""
+    from f0.apiclient import ApiCallError, ApiNotConfigured
+    if isinstance(e, ApiNotConfigured):
+        return "기상청 예보 API 인증키가 이 서버에 설정되지 않아 새로 받을 수 없습니다."
+    if isinstance(e, ApiCallError):
+        head = str(getattr(e, "body_head", "") or "").lower()
+        if e.kind == "invalid_response" and ("firewall" in head or "web fire" in head):
+            return "이 서버(해외)에서는 플랫폼 웹 방화벽이 기상청 예보 호출을 막습니다."
+        msg = {"timeout": "기상청 예보 API가 제때 응답하지 않았습니다.",
+               "rate_limited": "기상청 예보 API 호출이 너무 잦습니다. 잠시 뒤 다시 받아 주세요.",
+               "auth": "기상청 예보 API 인증에 실패했습니다.",
+               "forbidden": "기상청 예보 API 사용 권한이 없습니다.",
+               "network": "기상청 예보 API에 연결하지 못했습니다.",
+               "server": "기상청 예보 API 서버 오류입니다. 잠시 뒤 다시 받아 주세요."}
+        return msg.get(e.kind, f"기상청 예보 API 호출에 실패했습니다({e.kind}).")
+    return f"기상청 예보를 받는 중 오류가 났습니다({type(e).__name__})."
+
+
+def refresh(raw_dir: str | Path, data_dir: str | Path, client=None,
+            now: dt.datetime | None = None) -> tuple[pd.DataFrame | None, str | None]:
+    """기상청 단기예보를 지금 한 번 받아 저장한다. (새 예보, None) 또는 (None, 실패 설명).
+
+    실패하면 저장된 예보를 지우거나 덮지 않는다(실패를 성공으로 바꾸지 않음).
+    """
+    try:
+        if client is None:
+            # 로컬은 .env, 배포는 Secrets 최상위 값이 환경변수로 들어온다. 이미 있는 값은 덮지 않는다.
+            import dotenv
+            dotenv.load_dotenv(Path(__file__).resolve().parent.parent / ".env")
+            from f0.apiclient import PlatformClient
+            client = PlatformClient()
+        lat, lon = region_center(data_dir)
+        df = fetch_forecast(client, lat, lon, now)
+    except Exception as e:      # noqa: BLE001 — 어떤 실패든 설명만 돌려주고 저장된 예보는 그대로 둔다
+        return None, refresh_error_words(e)
+    save_cache(df, raw_dir)
+    return df, None
+
+
+def day_view(df: pd.DataFrame, day: dt.date) -> pd.DataFrame:
+    """그 날짜(실제 달력)의 예보만. 없으면 빈 표."""
+    return df[df["fcst_date"] == day.strftime("%Y%m%d")]
 
 
 def load_cache(raw_dir: str | Path) -> pd.DataFrame | None:
