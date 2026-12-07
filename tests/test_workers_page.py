@@ -31,13 +31,14 @@ def test_workers_page_flow(_temp_store):
     assert not at.exception, [e.message for e in at.exception]
     assert len(at.dataframe[0].value) == 20
 
-    # 담당자 없이 저장 → 오류
+    # 처리자 입력칸 없이 저장 → 기록은 '복지관'
+    assert not any(t.label == "담당자" for t in at.text_input)
     at.button(key="save_info_W01").click().run()
-    assert any("담당자" in e.value for e in at.error)
+    assert not at.error and Store(_temp_store).worker_profiles()["W01"]["_actor"] == "복지관"
 
     # 확정 일정이 있는 인력을 그날 휴무로 → 충돌 알림, 확정은 그대로
     at.session_state["sel_worker"] = busy
-    at.text_input(key="people_actor").input("테스트").run()
+    at.run()
     at.selectbox(key=f"shift_date_{busy}").set_value(DATE).run()
     at.selectbox(key=f"dc_{busy}_{DATE}").set_value("휴무").run()
     at.button(key=f"save_day_{busy}").click().run()
