@@ -4,7 +4,7 @@ PRD FR-01(날짜·기관·서비스·우선순위 필터), FR-02(상태별 집�
 FR-04(집계 시각·자료 동기화 상태·데이터 모드). 숫자는 모두 저장소·계산 기록에서 센다(지어내지 않음).
 
 2026-12-03 화면 정리: 기준 정보 한 줄 → 색 띠 숫자 카드 → 할 일 알림 카드(한 문장 + 단추) →
-거르기 단추가 있는 짧은 요청 목록(줄을 고르면 자세히) → 30일 흐름·날씨.
+거르기 단추가 있는 짧은 요청 목록(줄을 고르면 자세히) → 날씨. (30일 흐름 차트는 2026-12-09 사용자 요청으로 뺌)
 """
 from __future__ import annotations
 
@@ -91,6 +91,13 @@ def _go_day(day: str) -> None:
     """배정·승인 화면으로 가며 그 날짜를 미리 고른다."""
     st.session_state["goto_date"] = day
     st.switch_page("day_compare.py")
+
+
+def _go_focus(day: str, focus: str, note: str = "") -> None:
+    """매칭/돌봄·배정의 딱 그 자리로 간다(focus: approve=승인 표, release=확정 해제). note 는 도착 자리에 빨갛게 적는 글."""
+    st.session_state["goto_focus"] = focus
+    st.session_state["goto_note"] = note
+    _go_day(day)
 
 
 def _go_decide(day: str) -> None:
@@ -224,7 +231,7 @@ st.markdown("""<style>
 .so-todo {padding-bottom:14px;}
 .so-todo .k {font-size:0.88rem;font-weight:600;color:#3d4350;}
 .so-todo .v {font-size:2.4rem;font-weight:900;line-height:1.1;margin:2px 0;}
-.so-todo .v small {font-size:1.05rem;font-weight:600;margin-left:3px;color:#5b6475;}
+.so-todo .v small {font-size:1.5rem;font-weight:700;margin-left:3px;color:#5b6475;}
 .so-todo .ok {font-size:1.1rem;font-weight:800;color:#0f6e46;margin:4px 0 2px;}
 .so-todo .s {font-size:0.8rem;color:#5b6475;}
 .so-step {display:flex;align-items:center;gap:4px;font-size:0.72rem;color:#9aa1ad;margin-bottom:4px;}
@@ -242,7 +249,7 @@ st.markdown("""<style>
 .so-flow .ln {flex:1;border-top:2px dashed #c9ced8;position:relative;margin-right:6px;}
 .so-flow .ln::after {content:'';position:absolute;right:-2px;top:-6px;width:9px;height:9px;border-top:2px solid #9aa1ad;border-right:2px solid #9aa1ad;transform:rotate(45deg);}
 .st-key-sub_calc, .st-key-sub_decide {background:#fdf2f2;border-radius:10px;padding:10px 12px;}
-.st-key-sub_match {background:#fff;border:1px solid #d8dbe2;border-left:4px solid #e24b4a;border-radius:10px;padding:10px 12px;gap:0;flex-wrap:nowrap !important;}
+.st-key-sub_match {background:#fff;border:1px solid #d8dbe2;border-left:4px solid #f09595;border-radius:10px;padding:10px 12px;gap:0;flex-wrap:nowrap !important;}
 .st-key-sub_match > div {flex:1 1 0;min-width:0;}
 .st-key-sub_match .so-todo {padding-bottom:0;}
 .st-key-subrow_decide {border-left:1px solid #e6e8ee;padding-left:12px;}
@@ -256,7 +263,7 @@ st.markdown("""<style>
 .st-key-subrow_calc [data-testid='stMarkdownContainer']:has(.ok) {margin-bottom:0 !important;}
 [class*='st-key-subrow_'][class$='_v'] {flex-wrap:nowrap;gap:8px;}
 [class*='st-key-subrow_'][class$='_v'] [data-testid='stButton'] {margin-left:auto;}
-.st-key-sub_approve {background:#fff;border:1px solid #d8dbe2;border-left:4px solid #378add;border-radius:10px;padding:10px 12px;}
+.st-key-sub_approve {background:#fff;border:1px solid #d8dbe2;border-left:4px solid #2a78d6;border-radius:10px;padding:10px 12px;}
 .st-key-sub_confirmed {background:#fff;border:1px solid #d8dbe2;border-left:4px solid #1d9e75;border-radius:10px;padding:10px 12px;}
 [class*='st-key-btn_']:not(.st-key-btn_apply) button[data-testid='stBaseButton-primary'] {background:#fff !important;border:1px solid #1f2a44 !important;color:#1f2a44 !important;}
 [class*='st-key-btn_']:not(.st-key-btn_apply) button[data-testid='stBaseButton-primary'] p {color:#1f2a44 !important;font-weight:600;}
@@ -264,8 +271,8 @@ st.markdown("""<style>
 [class*='st-key-alert_'][class*='_next'] .so-al-eb {font-size:1rem;}
 [class*='st-key-alert_'][class*='_next'] .so-al-t {font-size:1.18rem;}
 .st-key-sub_events .so-todo {padding-bottom:0;}
-.st-key-sub_events .so-tip {background:#fff;border:1.5px solid #d9a24a;color:#854f0b;}
-.st-key-sub_events .so-todo .v2 b {font-size:1.6rem;color:#854f0b;}
+.st-key-sub_events .so-tip {background:#fff;border:1.5px solid #e0b92e;color:#6b5605;}
+.st-key-sub_events .so-todo .v2 b {font-size:1.6rem;color:#6b5605;}
 .st-key-todo_flow button, .st-key-todo_side button, .st-key-todo_flow [class*='st-key-btn_'] button[data-testid='stBaseButton-primary'], .st-key-todo_side [class*='st-key-btn_'] button[data-testid='stBaseButton-primary'] {padding:0 8px !important;min-height:2rem;}
 .st-key-sub_match, .st-key-sub_approve, .st-key-sub_confirmed, .st-key-sub_events {padding:10px 8px !important;}
 .st-key-todo_flow button p, .st-key-todo_side button p {white-space:nowrap;font-size:0.8rem !important;}
@@ -309,7 +316,7 @@ st.markdown("""<style>
 .st-key-todo_side {border-top:5px solid #6b7a99 !important;}
 .so-side-h {display:inline-block;font-size:0.78rem;font-weight:700;color:#4b5873;border:1.5px solid #8a96b0;border-radius:999px;padding:1px 10px;margin-bottom:2px;}
 .st-key-sub_recv {background:#e3e9f3;border-radius:10px;padding:10px 12px;}
-.st-key-sub_events {background:#fff;border:1px solid #d8dbe2;border-left:4px solid #d98a1c;border-radius:10px;padding:10px 12px;}
+.st-key-sub_events {background:#fff;border:1px solid #d8dbe2;border-left:4px solid #efc93a;border-radius:10px;padding:10px 12px;}
 .so-todo .v2 {display:flex;gap:12px;white-space:nowrap;font-size:1rem;color:#5b6475;margin:2px 0;}
 .so-todo .v2 b {font-size:2.4rem;font-weight:900;line-height:1.1;color:#d98a1c;margin:0 2px;}
 [class*='st-key-btn_'] button p {white-space:nowrap;}
@@ -328,6 +335,16 @@ div.st-key-live_card .st-key-live_more button p, div.st-key-apply_card .st-key-a
 .st-key-todo_flow .so-todo .v, .st-key-todo_side .so-todo .v2 b {color:#1f2a44 !important;}   /* 숫자는 모두 남색 */
 .st-key-todo_flow .so-todo .ok, .st-key-todo_side .so-todo .ok {color:#1f2937 !important;}   /* 상태 글자는 검정 */
 .so-flow.so-flow1 {grid-template-columns:1fr;}
+.so-rids {font-size:0.8rem;color:#5b6475;margin-top:2px;}
+.so-rid {display:inline-block;background:#f1f3f6;border-radius:6px;padding:0 6px;margin:2px 4px 0 0;color:#1f2937;}
+.st-key-go_day_top button, .st-key-go_pick button {background:#1f2a44 !important;border-color:#1f2a44 !important;}
+.st-key-go_day_top button p, .st-key-go_pick button p {color:#fff !important;font-weight:600;}
+.st-key-go_day_top button:hover, .st-key-go_pick button:hover {background:#2c3a5c !important;}
+.st-key-todo_all {border:1px solid #d8dbe2 !important;border-top:3px solid #1b2a55 !important;background:#fff;padding:14px 16px !important;gap:8px !important;}
+.st-key-todo_all .so-todo .k, .st-key-todo_all .so-todo .ok {white-space:nowrap;}
+.st-key-go_day_top button p, .st-key-btn_next button p {white-space:nowrap;}
+.st-key-todo_all .st-key-todo_flow, .st-key-todo_all .st-key-todo_side {border:none !important;border-radius:0 !important;padding:0 !important;box-shadow:none !important;}   /* 큰 상자 안의 중간 테두리는 없앰 */
+.st-key-so_pick {background:#fff !important;border:1px solid #d8dbe2 !important;border-radius:0 10px 10px 0 !important;}
 [data-testid='stHorizontalBlock']:has(> [data-testid='stColumn'] .st-key-todo_side) {align-items:stretch !important;}
 [data-testid='stColumn']:has(> [data-testid='stVerticalBlock'] > div > .st-key-todo_side) > [data-testid='stVerticalBlock'] {height:100%;}
 [data-testid='stLayoutWrapper']:has(> .st-key-todo_side), [data-testid='stLayoutWrapper']:has(> .st-key-todo_flow) {height:100%;}
@@ -370,6 +387,33 @@ div.st-key-todo_flow div[class*='st-key-btn_'] button p, div.st-key-todo_side di
 div.st-key-alert_amber_next div.st-key-btn_next button[data-testid='stBaseButton-primary'] {background:#1f2a44 !important;border-color:#1f2a44 !important;padding:6px 16px !important;}
 div.st-key-alert_amber_next div.st-key-btn_next button[data-testid='stBaseButton-primary'] p {color:#fff !important;}
 div.st-key-alert_amber_next div.st-key-btn_next button[data-testid='stBaseButton-primary']:hover {background:#2c3a5c !important;}
+/* 2026-12-08 카드 줄 맞춤: 모든 할 일 카드는 이름(1줄) / 값(같은 높이) / 단추(같은 높이) 세 줄 */
+.st-key-todo_all .so-todo {padding-bottom:0 !important;}
+.st-key-todo_all .so-todo .k {height:22px;display:flex;align-items:center;}
+.st-key-todo_all .so-todo .vv {height:52px;display:flex;align-items:center;}
+.st-key-todo_all .so-todo .vv .v, .st-key-todo_all .so-todo .vv .v2 b {line-height:1 !important;margin:0 !important;}
+.st-key-todo_all .so-todo .vv .v2 {margin:0 !important;align-items:baseline;}
+.st-key-todo_all .so-todo .vv .ok {font-size:1.1rem !important;margin:0 !important;line-height:1;}
+.st-key-todo_all .so-act-gap {height:30px;}
+.st-key-todo_all [class*='st-key-btn_'] button {height:30px;min-height:30px !important;}
+[class*='st-key-alrow_'] {flex-wrap:nowrap !important;gap:14px !important;}
+[class*='st-key-alrow_'] > div:first-child {flex:0 0 auto !important;width:auto !important;}
+[class*='st-key-alrow_'] > div:nth-child(2) {flex:1 1 0 !important;min-width:24px;width:auto !important;}
+[class*='st-key-alrow_'] > div:last-child {flex:0 0 auto !important;width:auto !important;}
+.so-al-dots {border-top:2px dotted #d3d7df;width:100%;height:0;}
+/* 단계 배지: 흰 바탕 · 남색 글자 · 남색 테두리, 글자는 위아래·좌우 여백이 같게(높이 28px, 좌우 12px) */
+.so-step {display:flex;align-items:center;height:28px;}
+.so-step .ln {flex:1;border-top:2px dashed #c9ced8;position:relative;margin:0 -10px 0 8px;}
+.so-step .ln::after {content:'';position:absolute;right:-1px;top:-6px;width:9px;height:9px;border-top:2px solid #9aa1ad;border-right:2px solid #9aa1ad;transform:rotate(45deg);}
+.so-step .n, .so-flow .n, .so-flow .n.on, .so-flow .n.done {display:inline-flex !important;align-items:center;justify-content:center;
+  height:28px;padding:2px 12px 0 !important;line-height:1 !important;box-sizing:border-box;border-radius:999px;white-space:nowrap;
+  background:#fff !important;color:#1f2a44 !important;border:1.5px solid #1f2a44 !important;font-size:0.8rem;font-weight:700;}
+.st-key-todo_side .so-flow {padding-bottom:0 !important;height:28px;}
+.st-key-todo_side .so-flow > div {align-items:center;}
+[data-testid='stMarkdownContainer']:has(> .so-step), [data-testid='stMarkdownContainer']:has(> .so-flow) {margin-bottom:0 !important;}
+.so-step {margin-bottom:-4px !important;}   /* 칸 사이 기본 16px 과 더해 배지-카드 간격 12px */
+.st-key-todo_side .so-flow {margin-bottom:6px !important;}   /* 이 칸은 기본 간격이 6px 이라 더해 12px */
+[class*='st-key-alrow_'] [data-testid='stMarkdownContainer']:has(.so-al-dots) {margin:0 !important;}
 div.st-key-live_card .it {padding:10px 2px !important;line-height:1.55;}   /* 실시간 요청 목록: 세로로 여유 있게 */
 .st-key-today_card {background:#fff;}
 .st-key-wx_box {background:linear-gradient(180deg,#dff4ee 0%,#f0faf7 100%) !important;border-color:#c6e8dd !important;}
@@ -785,6 +829,15 @@ def weather_detail(dong: str) -> None:
                    "미세먼지는 단기예보에 없어 보여주지 않습니다. 날씨는 참고용이며 배정 계산에 쓰지 않습니다.")
 
 
+def _scroll_to(key: str) -> None:
+    """그 칸으로 화면을 옮긴다(그려진 뒤에 찾도록 잠깐 기다렸다가)."""
+    import streamlit.components.v1 as components
+    components.html("<script>(function(){const d=window.parent.document;let n=0;const t=setInterval(function(){"
+                    f"const el=d.querySelector('.st-key-{key}');n++;"
+                    "if(el){el.scrollIntoView({behavior:'smooth',block:'center'});clearInterval(t);}"
+                    "if(n>40)clearInterval(t);},100);})();</script>", height=0)
+
+
 MISSED_SHOW = 3          # '놓치고 있는 일'에 한 번에 보이는 줄 수
 MISSED_ROW_PX = 40       # 한 줄 높이(작은 단추 포함, 줄 사이 띄움까지)
 
@@ -841,19 +894,30 @@ late = [r for r in first if r["urgent"] == "시간 지남" and r["status"] != ST
 soon = [r for r in first if r["urgent"] == "임박" and r["status"] != STATUS_UNASSIGNED]
 cancelled = [r for r in rows if r["status"] == STATUS_CANCELLED]
 
-# 놓치고 있는 일: 있을 때만 한 줄씩. 단추를 누르면 그 일을 하는 곳으로 바로 간다.
+def _rid_list(ids: list[str], show: int = 5) -> str:
+    """요청번호 R… 다섯 개까지, 나머지는 '외 N건'."""
+    if not ids:
+        return ""
+    more = f"<span class='so-rid'>외 {len(ids) - show}건</span>" if len(ids) > show else ""
+    return ("<div class='so-rids'>요청번호 " + "".join(f"<span class='so-rid'>{html.escape(x)}</span>" for x in ids[:show])
+            + more + "</div>")
+
+
+# 긴급 확인: 있을 때만 한 줄씩. 단추를 누르면 그 일을 하는 곳으로 바로 간다.
 missed = []      # (아이콘, 문장, 단추, on_click, args)
 if late or soon:
     r0 = (late or soon)[0]
-    missed.append(("", (f"시작 시각이 지났는데 확정 안 된 요청 <b>{len(late)}건</b>" if late
-                         else f"{window}분 안에 시작하는데 확정 안 된 요청 <b>{len(soon)}건</b>")
-                   + f" · 가장 급한 건 {html.escape(elder_label(r0['beneficiary_id'], _enames))} "
-                     f"{SERVICE_KO.get(r0['service_type'], '')} {_hhmm(r0['latest_start_min'])}까지 시작",
-                   "목록 보기", _set_filter, ("전체",)))
+    _lt = late or soon
+    _lt_words = (f"시작 시각이 지났는데 확정 안 된 요청 {len(late)}건" if late
+                 else f"{window}분 안에 시작하는데 확정 안 된 요청 {len(soon)}건")
+    missed.append(("", f"<b>{_lt_words}</b>" + _rid_list([r_["request_id"] for r_ in _lt]),
+                   "확인하기", _go_focus, (date, "approve", f"긴급 확인에서 온 자리 · {_lt_words}")))
 if _bad:
-    missed.append(("", f"확정 일정이 지금 돌보미 근무와 안 맞음 <b>{len(_bad)}건</b> · "
-                         + html.escape(", ".join(sorted({b['request_id'] or '-' for b in _bad}))),
-                   "확인하기", _go_day, (date,)))
+    _bad_ids = sorted({b["request_id"] for b in _bad if b["request_id"]})
+    missed.append(("", f"확정 일정이 지금 돌보미 근무와 안 맞음 <b>{len(_bad_ids) or len(_bad)}건</b>"
+                       + _rid_list(_bad_ids),
+                   "확인하기", _go_focus, (date, "release",
+                                         f"긴급 확인에서 온 자리 · 근무와 안 맞는 확정 일정 {len(_bad_ids) or len(_bad)}건")))
 if c[STATUS_NEEDS_REVIEW]:
     missed.append(("", f"요청 정보가 빠졌거나 틀려 매칭에 못 넣은 요청 <b>{c[STATUS_NEEDS_REVIEW]}건</b>",
                    "돌봄 요청으로", _go_requests, ({"view": "자료 확인 필요"},)))
@@ -866,7 +930,7 @@ def _missed_block() -> None:
     _mday = f"{dt.date.fromisoformat(date).month}/{dt.date.fromisoformat(date).day}({WEEK[dt.date.fromisoformat(date).weekday()]})"
     if missed:
         with st.container(border=True, key="alert_red_missed"):
-            st.markdown(f"<div class='so-miss-h'>놓치고 있는 일 {len(missed)}건"
+            st.markdown(f"<div class='so-miss-h'>긴급 확인 {len(missed)}건"
                         + "</div>",
                        unsafe_allow_html=True)
             # 3건까지는 그대로, 더 많으면 3줄 높이 칸 안에서 천천히 흐르고 직접 스크롤도 된다
@@ -904,8 +968,6 @@ with h1:
             st.date_input("달력에서 고르기", key="status_cal", min_value=dt.date.fromisoformat(dates[0]),
                           max_value=dt.date.fromisoformat(dates[-1]), format="YYYY-MM-DD",
                           on_change=_pick_cal, args=(dates,))
-            st.selectbox("운영일 목록에서 고르기", dates, key="status_date",
-                         help="오늘부터 앞으로의 운영일을 고를 수 있습니다.")
             st.button("↩ 오늘로 돌아가기" if default_date == today else f"↩ 가장 가까운 운영일({_short(default_date)})로",
                       key="date_today", width="stretch", disabled=date == default_date,
                       on_click=lambda: st.session_state.update(status_date=default_date))
@@ -929,7 +991,7 @@ with h1:
             f"<div class='so-prog'><div class='hd'><span>돌봄 일정 <b>{_tot}건</b> 중 "
             f"<b class='ok'>{c[STATUS_CONFIRMED]}건 돌봄 배정 확정</b></span><span class='pc'>{_pct}%</span></div>"
             f"<div class='bar'>{_bar}</div><div class='lg'>{_leg}</div></div>", unsafe_allow_html=True)
-        _chips, _more, _ = st.columns([3.7, 1.3, 0.5], vertical_alignment="center")   # 규칙 바로 옆에 상세 확인
+        _chips, _more = st.columns([3.3, 1.6], vertical_alignment="center")   # 규칙 바로 옆에 돌봄·배정하러 가기
         # 늘 기억할 규칙 두 가지: 왼쪽 '규칙' 표시는 위아래 가운데, 두 줄은 시작점을 맞춘다
         _chips.markdown(
             "<div class='so-rule'><span class='rk'>규칙"
@@ -940,18 +1002,8 @@ with h1:
             f"<div>· 먼저 챙길 분: <b>퇴원 {hp_days}일 안 된 어르신</b></div>"
             "<div>· 돌보미 근무: <b>9~18시, 4시간마다 30분 휴게</b></div></div></div>",
             unsafe_allow_html=True)
-        with _more.popover("상세 확인", width="stretch", key="detail_pop"):
-            st.markdown(f"**{_kdate(date)}에 돌봄이 잡힌 요청 {_tot}건**을 상태별로 나눈 수입니다.")
-            _HELP = {STATUS_NOT_RUN: "아직 매칭하지 않음(요청이 바뀐 뒤 다시 매칭 안 한 것 포함)",
-                     STATUS_PROPOSED: "매칭안은 나왔고 담당자 승인만 남음",
-                     STATUS_UNASSIGNED: "그날 돌보미가 모자라거나 시간대가 안 맞아 더는 매칭할 수 없음",
-                     STATUS_NEEDS_REVIEW: "요청 정보가 빠졌거나 틀림"}
-            cols = st.columns(3) + st.columns(3)
-            for col, s_ in zip(cols, (STATUS_CONFIRMED, STATUS_PROPOSED, STATUS_UNASSIGNED, STATUS_NEEDS_REVIEW,
-                                      STATUS_NOT_RUN, STATUS_CANCELLED)):
-                col.metric(SHOW[s_], f"{c[s_]}건", help=_HELP.get(s_))
-            st.caption(f"확정된 어르신 {c['confirmed_people']}명 · 돌봄받을 어르신(확정+승인 기다림) "
-                       f"{c['planned_people']}명 — 같은 분 2건은 1명으로 셈")
+        _more.button("돌봄·배정하러 가기", key="go_day_top", type="primary", width="stretch",
+                     on_click=_go_day, args=(date,))
     _missed_block()
 
 with h2:
@@ -965,27 +1017,34 @@ def _sub(key: str, tone: str, label: str, n: int, words: str, done: str, button:
     """매칭·승인 박스 안의 한 칸. 카드에는 이름·숫자·단추만, 풀어 쓴 설명은 이름 옆 물음표에."""
     head = f"<div class='k'>{html.escape(label)}{_tip(words) if words else ''}</div>"
     with st.container(key=f"sub_{key}"):
-        if n:
-            st.markdown(f"<div class='so-todo'>{head}"
-                        f"<div class='v' style='color:{BAR[tone]}'>{n}<small>건</small></div></div>",
-                        unsafe_allow_html=True)
-            st.button(button, key=f"btn_{key}", on_click=on_click, args=args, type="primary")
-        else:
-            st.markdown(f"<div class='so-todo'>{head}<div class='ok'>✓ {html.escape(done)}</div></div>",
-                        unsafe_allow_html=True)
+        _val = (f"<div class='v' style='color:{BAR[tone]}'>{n}<small>건</small></div>" if n
+                else f"<div class='ok'>✓ {html.escape(done)}</div>")
+        st.markdown(f"<div class='so-todo'>{head}<div class='vv'>{_val}</div></div>", unsafe_allow_html=True)
+        _act(button if n else None, key, on_click, args)
+
+
+def _step(label: str, arrow: bool = False) -> None:
+    """카드 위 단계 배지(흰 바탕 · 남색 글자 · 남색 테두리). arrow 면 칸 오른쪽 끝(다음 배지 앞)까지 점선 화살표."""
+    st.markdown(f"<div class='so-step'><span class='n'>{html.escape(label)}</span>"
+                + ("<span class='ln'></span>" if arrow else "") + "</div>", unsafe_allow_html=True)
+
+
+def _act(button: str | None, key: str, on_click=None, args: tuple = ()) -> None:
+    """카드 맨 아래 줄. 단추가 없는 카드도 같은 높이를 비워 두어 이름·숫자 줄이 옆 카드와 맞게 한다."""
+    if button:
+        st.button(button, key=f"btn_{key}", on_click=on_click, args=args, type="primary")
+    else:
+        st.markdown("<div class='so-act-gap'></div>", unsafe_allow_html=True)
 
 
 def _sub_row(key: str, tone: str, label: str, n: int, words: str, button: str, on_click=None, args: tuple = ()) -> None:
     """한 카드에 두 가지를 넣을 때의 한 줄: 이름(물음표) / 숫자 + 단추."""
     with st.container(key=f"subrow_{key}"):
-        st.markdown(f"<div class='so-todo'><div class='k'>{html.escape(label)}{_tip(words) if words else ''}</div></div>",
-                    unsafe_allow_html=True)
-        if not n:      # 이 칸은 할 일이 없음
-            st.markdown("<div class='so-todo'><div class='ok'>✓ 모두 완료</div></div>", unsafe_allow_html=True)
-            return
-        st.markdown(f"<div class='so-todo'><div class='v' style='color:{BAR[tone]}'>{n}<small>건</small></div></div>",
-                    unsafe_allow_html=True)
-        st.button(button, key=f"btn_{key}", on_click=on_click, args=args, type="primary")   # 숫자 아래(옆 칸 단추와 같은 줄)
+        _val = (f"<div class='v' style='color:{BAR[tone]}'>{n}<small>건</small></div>" if n
+                else "<div class='ok'>✓ 모두 완료</div>")
+        st.markdown(f"<div class='so-todo'><div class='k'>{html.escape(label)}{_tip(words) if words else ''}</div>"
+                    f"<div class='vv'>{_val}</div></div>", unsafe_allow_html=True)
+        _act(button if n else None, key, on_click, args)   # 단추는 옆 칸 단추와 같은 줄
 
 
 from planner.replan import KIND_DELAY, KIND_EXTEND  # noqa: E402
@@ -1061,13 +1120,15 @@ def _received_table(recv: list[dict]) -> None:
 def _alert(key: str, tone: str, eyebrow: str, title: str, tip: str, button: str | None = None,
            on_click=None, args: tuple = (), primary: bool = False) -> None:
     with st.container(border=True, key=f"alert_{tone}_{key}"):
-        left, right = st.columns([3, 1.2], vertical_alignment="center")
-        left.markdown(f"<div class='so-al-eb'>{html.escape(eyebrow)}</div>"
-                      f"<div class='so-al-t'>{html.escape(title)}{_tip(tip) if tip else ''}</div>",
-                      unsafe_allow_html=True)
-        if button:
-            right.button(button, key=f"btn_{key}", on_click=on_click, args=args,
-                         type="primary" if primary else "secondary")
+        # 글은 왼쪽, 단추는 오른쪽 끝. 그 사이 빈자리는 옅은 회색 점선으로 이어 준다(2026-12-08 사용자 요청).
+        with st.container(key=f"alrow_{key}", horizontal=True, vertical_alignment="center"):
+            st.markdown(f"<div class='so-al-eb'>{html.escape(eyebrow)}</div>"
+                        f"<div class='so-al-t'>{html.escape(title)}{_tip(tip) if tip else ''}</div>",
+                        unsafe_allow_html=True)
+            if button:
+                st.markdown("<div class='so-al-dots'></div>", unsafe_allow_html=True)
+                st.button(button, key=f"btn_{key}", on_click=on_click, args=args,
+                          type="primary" if primary else "secondary")
 
 
 # 2026-12-07 배치: 왼쪽(날짜 카드와 같은 폭)에 오늘 할 일·내일 매칭 준비, 오른쪽(날씨 아래)에 실시간 자동 접수
@@ -1084,25 +1145,27 @@ with L2:
                    + ". 요청마다 시간 바꾸기·다른 날·다른 기관이나 가족 연결·근무 바꾸기 중 정하고 센터·보호자에게 알려야 함.")
                   if _undecided else (f"매칭 불가 {_u}건 모두 처리 방법 정함." if _u else "매칭 불가 요청 없음."))
     _recv = _received_on(date)
+    _todo_all = st.container(border=True, key="todo_all")     # 오늘 할 일 + 내일 매칭 승인 건을 한 상자에
+    _todo_all.__enter__()
     t_flow, t_side = st.columns([3.5, 1])     # 앞: 매칭 → 배정 승인, 뒤: 함께 챙길 것(돌봄 요청·취소·지연)
     with t_flow:
         with st.container(border=True, key="todo_flow"):
-            st.markdown(f"<div class='so-flow'><div><span class='n {_m}'>① 매칭{' ✓' if _m == 'done' else ''}</span>"
-                        f"<span class='ln'></span></div><div><span class='n {_a}'>② 배정 승인{' ✓' if _a == 'done' else ''}"
-                        f"</span><span class='ln'></span></div><div><span class='n {'done' if not _at else ''}'>③ 확정</span>"
-                        "</div></div>", unsafe_allow_html=True)
+            # 단계 배지는 각 카드 바로 위에 넣어 카드와 왼쪽 시작점이 같게 한다. 점선 화살표는 다음 배지 앞까지.
             cm, ca, cf = st.columns([2, 1, 1])     # 매칭 칸은 넓게(기다림 | 불가 가로로)
             with cm:
+                _step(f"① 자동 매칭{' ✓' if _m == 'done' else ''}", arrow=True)
                 _calc_words = (f"{_kdate(date)} 매칭을 아직 하지 않았습니다." if run is None
                                else "요청이 바뀐 뒤 아직 다시 매칭하지 않았습니다.")
                 with st.container(key="sub_match", horizontal=True):     # 매칭 기다림 | 매칭 불가 가로로(없는 칸은 '모두 완료')
                     _sub_row("calc", "amber", "매칭 기다림", _nr, _calc_words, "매칭하기", _go_day, (date,))
                     _sub_row("decide", "red", "매칭 불가", _undecided, _dec_words, "처리하기", _go_decide, (date,))
             with ca:
+                _step(f"② 배정 승인{' ✓' if _a == 'done' else ''}", arrow=True)
                 _sub("approve", "blue", "승인 기다림", _p,
                      "매칭안이 나왔고 담당자가 배정 승인만 하면 됨." if _p else "승인할 매칭안 없음.",
                      "모두 완료", "배정 승인하기", _go_day, (date,))
             with cf:     # 담당자가 승인해 확정된 일정(돌보미가 실제로 나가는 일정)
+                _step("③ 확정")
                 _sub("confirmed", "green", "확정", c[STATUS_CONFIRMED],
                      f"담당자가 배정 승인해 확정된 {_kdate(date)} 돌봄 일정. 돌보미가 이 일정대로 나감.",
                      "아직 없음", "확정 목록 보기", _set_filter, (SHOW[STATUS_CONFIRMED],))
@@ -1115,21 +1178,21 @@ with L2:
                 st.markdown("<div class='so-flow so-flow1'><div><span class='n'>취소·지연</span>"
                             + _tip(f"{_kdate(date)} 일정 중 취소된 요청 {_cx}건, 시작이 늦어지거나 길어졌다고 등록한 일 {_dl}건. "
                                    "빈자리에 다른 요청을 넣거나 뒤 일정을 다시 맞춤.") + "</div></div>", unsafe_allow_html=True)
-                with st.container(key="sub_events"):
-                    if _cx + _dl:
-                        st.markdown(f"<div class='so-todo'><div class='v2'><span>취소<b>{_cx}</b>건</span></div>"
-                                    f"<div class='v2'><span>지연<b>{_dl}</b>건</span></div></div>", unsafe_allow_html=True)
-                        st.button("대응하기", key="btn_events", on_click=_go_page, args=("events.py",), type="primary")
-                    else:
-                        st.markdown("<div class='so-todo'><div class='ok'>✓ 없음</div></div>", unsafe_allow_html=True)
+                with st.container(key="sub_events"):     # 다른 카드와 같은 세 줄: 이름 / 숫자 / 단추
+                    _ev_val = (f"<div class='v2'><span>취소<b>{_cx}</b></span><span>지연<b>{_dl}</b>건</span></div>"
+                               if _cx + _dl else "<div class='ok'>✓ 없음</div>")
+                    st.markdown(f"<div class='so-todo'><div class='k'>취소·지연</div><div class='vv'>{_ev_val}</div></div>",
+                                unsafe_allow_html=True)
+                    _act("대응하기" if _cx + _dl else None, "events", _go_page, ("events.py",))
 
     if next_date:
         nd = next_day_readiness(store, DATA, next_date, algorithm=algorithm)
         _nd_rule = "그날 일정은 전날까지 정해야 함. "
+        _nd_go = (next_date, "approve", f"내일 {_short(next_date)} 승인할 매칭")
         if not nd["run"]:
-            _alert("next", "amber", "내일 매칭 준비", f"내일 {_short(next_date)} 매칭을 아직 하지 않았습니다.",
+            _alert("next", "amber", "내일 매칭 승인 건", f"내일 {_short(next_date)} 매칭을 아직 하지 않았습니다.",
                    _nd_rule + f"내일 요청 {nd['total']}건" + (f", 그중 자료 확인 필요 {nd['review']}건" if nd["review"] else ""),
-                   "내일 매칭하러 가기", _go_day, (next_date,), True)
+                   "내일 매칭 승인하러 가기", _go_focus, _nd_go, True)
         elif nd["proposed"] or nd["undecided"] or nd["review"]:
             bits = [f"확정 {nd['confirmed']}건", f"승인 기다림 {nd['proposed']}건"]
             if nd["unassigned"]:
@@ -1137,13 +1200,12 @@ with L2:
                             + (f"(처리 방법 정할 것 {nd['undecided']}건)" if nd["undecided"] else "(모두 처리 방법 정함)"))
             if nd["review"]:
                 bits.append(f"자료 확인 필요 {nd['review']}건")
-            _alert("next", "amber", "내일 매칭 준비", f"내일 {_short(next_date)} 일정이 아직 다 정해지지 않았습니다.",
-                   _nd_rule + " · ".join(bits), "내일 매칭하러 가기", _go_day, (next_date,), True)
-        else:
-            _alert("next", "green", "내일 매칭 준비", f"내일 {_short(next_date)} 일정을 모두 확정했습니다.",
-                   f"확정 {nd['confirmed']}건 · 어르신 {nd['confirmed_people']}명"
-                   + (f" · 매칭 불가 {nd['unassigned']}건은 처리 방법 정함" if nd["unassigned"] else ""),
-                   "내일 일정 보기", _go_day, (next_date,), False)
+            _alert("next", "amber", "내일 매칭 승인 건",
+                   f"내일 {_short(next_date)} 승인 기다림 {nd['proposed']}건" if nd["proposed"]
+                   else f"내일 {_short(next_date)} 일정이 아직 다 정해지지 않았습니다.",
+                   _nd_rule + " · ".join(bits), "내일 매칭 승인하러 가기", _go_focus, _nd_go, True)
+        # 내일 일정을 모두 확정했으면 아무것도 그리지 않는다(2026-12-09 사용자 요청)
+    _todo_all.__exit__(None, None, None)
 with R2:
     with st.container(key="live_wrap"):      # 실시간 배정 요청 | 새 돌봄인력 신청, 반씩
         _lc, _ac = st.columns(2, gap="small")
@@ -1232,7 +1294,15 @@ with st.container(border=True, key="req_list"):
 
     if sel_row is not None:
         r = sel_row
-        with st.container(border=True):
+        _band = {STATUS_UNASSIGNED: "#f09595", STATUS_PROPOSED: "#2a78d6", STATUS_CONFIRMED: "#1d9e75",
+                 STATUS_CANCELLED: "#efc93a", STATUS_NOT_RUN: "#b4b8c0", STATUS_NEEDS_REVIEW: "#d98a1c"}
+        _late_ids = {e["request_id"] for e in store.events(date) if e["kind"] in (KIND_DELAY, KIND_EXTEND)}
+        _col = "#efc93a" if r["request_id"] in _late_ids else _band.get(r["status"], "#b4b8c0")
+        st.markdown(f"<style>.st-key-so_pick {{border-left:6px solid {_col} !important;}}</style>", unsafe_allow_html=True)
+        if _ss.get("so_pick_seen") != r["request_id"]:          # 새로 고른 때만 그 카드로 화면을 옮긴다
+            _ss["so_pick_seen"] = r["request_id"]
+            _scroll_to("so_pick")
+        with st.container(border=True, key="so_pick"):
             st.markdown(f"**{r['request_id']} · {elder_label(r['beneficiary_id'], _enames)} · {SERVICE_KO[r['service_type']]}** — "
                         f"{SHOW[r['status']]}")
             d1, d2, d3 = st.columns(3)
@@ -1249,68 +1319,5 @@ with st.container(border=True, key="req_list"):
                 st.caption("'누구도 맡을 수 없음'이면 근무·휴게 규칙상 어느 돌보미도 할 수 없는 요청입니다. "
                            "시간 바꾸기, 다른 날, 다른 기관·가족 연결, 그날 근무 바꾸기 중에서 정해 주세요.")
             if r["status"] != STATUS_CONFIRMED:
-                st.button(f"{date} 매칭|돌봄·배정에서 처리하기", key="go_detail",
+                st.button(f"{date} 매칭/돌봄·배정에서 처리하기", key="go_pick", type="primary",
                           on_click=_go_decide if r["status"] == STATUS_UNASSIGNED else _go_day, args=(date,))
-
-
-# ── 30일 흐름: 실험 결과 파일에서(오늘 날짜의 저장소 숫자와는 별개) ───────────
-@st.cache_data(show_spinner=False)
-def _trend(path_str: str) -> pd.DataFrame:
-    from simulator.real_summary import daily_trend
-    return daily_trend(pd.read_csv(path_str, encoding="utf-8-sig"))
-
-
-from simulator.real_summary import latest_real_files  # noqa: E402
-
-# 지금 화면 규칙(휴게 12~14시 중 30분, 엔진이 고름) 결과를 먼저, 없으면 예전 고정 휴게(모두 12시) 결과
-_real = latest_real_files(ROOT / "data" / "experiments")
-_tkey = "flex" if ("flex", "0.9") in _real else "base"
-_tf = _real.get((_tkey, "0.9"))
-_tbreak = {"flex": "휴게 12~14시 중 30분(배정 화면과 같음)", "base": "휴게 모두 12시(예전 조건)"}[_tkey]
-if _tf is not None:
-    import altair as alt
-
-    _t = _trend(str(_tf))
-    # 2026-12-08: 두 선이 겹쳐 차이가 안 보여서, 날마다 'AI가 더 도운 인원' 막대 + AI 하루 인원 얇은 선(오른쪽 눈금).
-    _p = _t.pivot(index="service_date", columns="algorithm", values="unique_beneficiaries").dropna()
-    _p = _p.reset_index()
-    _p["날짜"] = pd.to_datetime(_p["service_date"]).dt.strftime("%m/%d")
-    _p["더 도운 인원"] = (_p["optimize"] - _p["request_order"]).round(1)
-    _p["AI 하루 인원"] = _p["optimize"].round(1)
-    _p["신청순 하루 인원"] = _p["request_order"].round(1)
-    _win, _lose = int((_p["더 도운 인원"] > 0).sum()), int((_p["더 도운 인원"] < 0).sum())
-    _avg = (_p["optimize"] - _p["request_order"]).mean()
-    _same = len(_p) - _win - _lose
-    _teal, _light = "#5dcaa5", "#0f6e56"
-    with st.container(border=True):
-        st.markdown("**30일 동안 하루에 제때 돌봄받은 어르신**")
-        st.markdown(f"<div style='font-size:0.85rem;color:#5b6475;margin-top:-8px'>{len(_p)}일 중 {_win}일은 AI가 더 많이 도움 · {_same}일은 같음 · "
-                    + (f"신청순보다 적은 날 {_lose}일" if _lose else "신청순보다 적은 날 없음")
-                    + f" · 하루 평균 <b style='color:#0f6e56'>{abs(_avg):.2f}명 {'더' if _avg >= 0 else '덜'}</b></div>", unsafe_allow_html=True)
-        _x = alt.X("날짜:O", title=None, sort=None, axis=alt.Axis(labelAngle=0, labelOverlap=True))
-        _tt = ["날짜:O", alt.Tooltip("AI 하루 인원:Q"), alt.Tooltip("신청순 하루 인원:Q"),
-               alt.Tooltip("더 도운 인원:Q", format="+.1f")]
-        # 2026-12-08: 회색 = 신청순 인원(두 방식 공통 부분), 그 위 초록 = AI가 더 도운 인원 → 막대 꼭대기 = AI 인원
-        _base = _p[["날짜", "AI 하루 인원", "신청순 하루 인원", "더 도운 인원"]].copy()
-        _lo = _p[["optimize", "request_order"]].min(axis=1)
-        _gap = (_p["optimize"] - _p["request_order"]).abs()
-        _kinds = ["신청순 인원", "AI가 더 도운 인원", "AI가 덜 도운 인원"]
-        _long = pd.concat([
-            _base.assign(구분="신청순 인원", 인원=_lo, 순서=0),
-            _base.assign(구분=(_p["optimize"] >= _p["request_order"]).map({True: _kinds[1], False: _kinds[2]}),
-                         인원=_gap, 순서=1),
-        ])
-        _bars = alt.Chart(_long).mark_bar(opacity=0.85).encode(
-            x=_x, y=alt.Y("sum(인원):Q", title="하루 인원(명)", stack="zero"),
-            color=alt.Color("구분:N", scale=alt.Scale(domain=_kinds, range=["#d3d1c7", _teal, "#e24b4a"]),
-                            legend=alt.Legend(title=None, orient="top", direction="horizontal")),
-            order=alt.Order("순서:Q"), tooltip=_tt)
-        _line = alt.Chart(_p).mark_line(color=_light, strokeWidth=1.2, opacity=0.45,
-                                        point=alt.OverlayMarkDef(color=_light, size=14, opacity=0.5)).encode(
-            x=_x, y=alt.Y("AI 하루 인원:Q"), tooltip=_tt)
-        st.altair_chart(alt.layer(_bars, _line).properties(height=240), width="stretch")
-        st.caption(f"바쁜 날(요청이 인력 근무시간의 90%) · {_tbreak} · 날마다 요청 조합 {int(_t['n_seeds'].max())}가지 평균 · "
-                   "자세한 비교는 '효과 요약'", help=f"자료 파일: {_tf.name}")
-
-st.caption(f"우선순위 규칙: 실제 퇴원 {hp_days}일 이내면 '높음', 나머지는 '일반'. 매칭은 높음을 먼저 채웁니다"
-           f"(못 맡을 때 벌점 10배). '곧 시작'은 지금 시각부터 {window}분 안에 시작해야 하는데 확정되지 않은 요청입니다.")

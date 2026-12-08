@@ -2,7 +2,7 @@
 
 Streamlit Cloud 의 Main file 은 이 파일(app/main.py)이다. 메뉴는 네 묶음이다.
   오늘 운영   오늘의 현황(status_board) · 돌봄 요청(request_intake: 요청 목록 + 양식 + 메모 + CSV)
-              · 매칭|돌봄·배정(day_compare) · 취소·지연 대응(events)
+              · 매칭/돌봄·배정(day_compare) · 취소·지연 대응(events)
   인력        인력·근무(people: workers + worker_schedule) · 지원자 리스트(applicants)
   효과·리포트 효과 요약(effect_summary) · 부족 자원·비용(shortage_report) · 실험실(lab)
   설정        데이터 연결·출처(sources)
@@ -21,6 +21,7 @@ if str(ROOT) not in sys.path:
 import html
 
 import streamlit as st
+import streamlit.components.v1 as components
 
 st.set_page_config(page_title="서로ON 돌봄배정 AI", layout="wide")
 
@@ -56,7 +57,7 @@ menu = {
     "오늘 운영": [
         ("status_board.py", "오늘의 현황", ":material/home:", {"default": True}),
         ("request_intake.py", "돌봄 요청", ":material/inbox:", {}),
-        ("day_compare.py", "매칭|돌봄·배정", ":material/event_available:", {}),
+        ("day_compare.py", "매칭/돌봄·배정", ":material/event_available:", {}),
         ("events.py", "취소·지연 대응", ":material/sync_problem:", {}),
         ("my_activity.py", "내 활동 기록", ":material/history:", {"visibility": "hidden"}),   # 왼쪽 위 이름을 눌러 연다
     ],
@@ -111,7 +112,7 @@ def _live_popups() -> None:
                             "<div class='pp-f'>홈페이지 온라인 신청"
                             + (f" · 남은 알림 {len(apps) - 1}건" if len(apps) > 1 else "") + "</div>"
                             + applicant_html(a0), unsafe_allow_html=True)
-                x, y = st.columns([1.3, 1])
+                x, y = st.columns([1.3, 1], vertical_alignment="center", gap="small")
                 go = _page_of("지원자 리스트")
                 if go is not None and x.button("지원자 리스트로", key="wp_go", width="stretch"):
                     seen_w.add(a0["applicant_id"])
@@ -129,7 +130,7 @@ def _live_popups() -> None:
                             f"<div class='pp-f'>{r.get('partner') or PARTNER_NAME} 자동 접수"
                             + (f" · 남은 알림 {len(reqs) - 1}건" if len(reqs) > 1 else "") + "</div>"
                             + item_html(r, elder_names(store)), unsafe_allow_html=True)
-                x, y = st.columns([1.3, 1])
+                x, y = st.columns([1.3, 1], vertical_alignment="center", gap="small")
                 go = _page_of("돌봄 요청")
                 if go is not None and x.button("돌봄 요청으로", key="pp_go", width="stretch"):
                     seen_r.add(r["request_id"])
@@ -145,9 +146,23 @@ ORG_NAME = "정조효 노인복지관(예시)"
 if user:
     with st.sidebar, st.container(key="acct_top"):   # 왼쪽 바 맨 위: 누가 들어와 있는지
         account_card(user)
+        # 계정 카드 높이는 왼쪽 바 폭에 따라 달라진다(좁으면 로그아웃이 아래 줄로). 그 높이를 재서
+        # 메뉴('오늘 운영')를 카드 아래로 내린다(간격 = 묶음 아래 여백 52px + 18px = 70px, 메뉴 한 줄만큼 더 내림).
+        # 스크립트는 바깥 화면에 심는다(이 작은 틀은 화면을 옮길 때 사라져 그 안의 타이머도 멈추기 때문).
+        components.html("<script>(function(){const d=window.parent.document;if(d.getElementById('acct-gap'))return;"
+                        "const s=d.createElement('script');s.id='acct-gap';s.textContent=\""
+                        "setInterval(function(){const t=document.querySelector('.st-key-acct_top');"
+                        "const n=document.querySelector('[data-testid=stSidebarNav]');if(!t||!n)return;"
+                        "const cur=parseFloat(n.style.marginTop)||parseFloat(getComputedStyle(n).marginTop)||0;"
+                        "const m=Math.max(0,Math.round(cur+t.getBoundingClientRect().bottom+18-n.getBoundingClientRect().top));"
+                        "if(Math.abs(m-cur)>0.5||!n.style.marginTop)n.style.setProperty('margin-top',m+'px','important');},200);\";"
+                        "d.head.appendChild(s);})();</script>", height=0)
 with st.sidebar, st.container(key="org_bottom"):     # 왼쪽 바 맨 아래: 어느 기관인지
-    st.markdown(f"<div class='so-org'>{html.escape(ORG_NAME.replace('(예시)', '').strip())}</div>",
-                unsafe_allow_html=True)        # 왼쪽 바 맨 위(아래 CSS order 로 메뉴보다 위에 놓는다)
+    import base64 as _b64                      # 서로-ON 로고(흰 그림, 투명 바탕) + 이름
+    _logo = _b64.b64encode((Path(__file__).parent / "assets" / "seoron_logo.png").read_bytes()).decode()
+    st.markdown("<link rel='stylesheet' href='https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css'>"
+                f"<div class='so-org'><img src='data:image/png;base64,{_logo}' alt=''><span>서로-ON</span></div>",
+                unsafe_allow_html=True)
     if user:                                   # 로그인 없이 여는 경우(로컬·계정 미설정)는 user 가 None
         sidebar_account(user)
 if _demo.enabled():                            # 왼쪽 바 맨 아래 '시연 초기화'(시연 뒤 처음 화면으로)
@@ -180,29 +195,42 @@ st.markdown("<style>"
     ".st-key-wp_x button:hover p, .st-key-pp_x button:hover p {color:#1f2937 !important;}"
     ".st-key-org_bottom {position:fixed;bottom:56px;width:auto !important;z-index:5;}"
     "[data-testid='stSidebar'][data-collapsed='true'] .st-key-org_bottom {display:none;}"
-    ".st-key-acct_top {position:absolute;top:44px;left:16px;right:16px;width:auto !important;z-index:5;gap:6px;}"
-    "[data-testid='stSidebarContent']:has(.st-key-acct_card) [data-testid='stSidebarNav'] {margin-top:58px;}"
-    ".so-org {color:#f5c84c;font-size:0.82rem;font-weight:800;letter-spacing:0.02em;margin:0 0 0 2px;}"
-    ".st-key-acct_card {background:#2b3a5c;border-radius:10px;padding:10px 12px;gap:8px;flex-wrap:nowrap;}"
+    ".st-key-acct_top {position:absolute;top:44px;left:16px;right:16px;width:auto !important;z-index:5;gap:0;container-type:inline-size;padding-bottom:52px;}"
+    ".st-key-acct_top .element-container:has(iframe), .st-key-acct_top [data-testid='stElementContainer']:has(iframe) {display:none;}"
+    "[data-testid='stSidebarContent']:has(.st-key-acct_card) [data-testid='stSidebarNav'] {margin-top:72px;}"
+    ".so-org {display:flex;align-items:center;gap:9px;margin:0 0 0 2px;}"
+    ".so-org img {height:26px;width:auto;display:block;}"
+    ".so-org span {font-family:'Pretendard',sans-serif;color:#fff;font-size:1.25rem;font-weight:700;letter-spacing:-0.01em;line-height:1;}"
+    # 계정 카드: 안쪽 여백은 사방 12px로 같게. Streamlit 이 감싸는 칸의 남는 여백은 모두 없앤다.
+    ".st-key-acct_card {background:#2b3a5c;border-radius:10px;padding:12px !important;gap:10px !important;flex-wrap:nowrap;align-items:center !important;}"
+    ".st-key-acct_card > div {margin:0 !important;}"
     ".st-key-acct_card > div:first-child {flex:none;width:auto !important;}"
+    ".st-key-acct_card [data-testid='stMarkdownContainer'], .st-key-acct_card [data-testid='stMarkdown'] {margin:0 !important;padding:0 !important;}"
     ".st-key-acct_card .st-key-acct_me {flex:1 1 auto;min-width:0;}"
+    ".st-key-acct_card > [data-testid='stLayoutWrapper'] {flex:1 1 0 !important;min-width:0 !important;width:auto !important;}"   # 이름 칸이 최소 폭 때문에 아래 줄로 떨어지지 않게
     ".st-key-acct_card > div:last-child {flex:none;width:auto !important;}"
-    ".st-key-acct_card .ac-nm {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}"
-    ".st-key-acct_me {gap:2px;min-width:0;height:auto !important;}"
-    ".st-key-acct_me > div {height:auto !important;margin:0 !important;}"
-    ".st-key-acct_me [data-testid='stMarkdownContainer'] {margin:0 !important;}"
-    ".st-key-acct_me button {min-height:0 !important;line-height:1.3;}"
+    ".st-key-acct_me {gap:3px !important;min-width:0;height:auto !important;}"
+    ".st-key-acct_me > div {height:auto !important;margin:0 !important;min-width:0;}"
+    ".st-key-acct_me button {min-height:0 !important;line-height:1.3;max-width:100%;}"
+    ".st-key-acct_me [data-testid='stButton'] {display:flex;line-height:0;}"   # 단추를 감싼 칸의 위아래 남는 3px 없앰
     ".st-key-acct_card .st-key-acct_me button {border:none !important;padding:0 !important;justify-content:flex-start;background:transparent !important;}"
-    ".st-key-acct_me button p {font-size:0.98rem !important;font-weight:700 !important;color:#fff !important;white-space:nowrap;}"
+    ".st-key-acct_me button p {font-size:0.98rem !important;font-weight:700 !important;color:#fff !important;"
+    "white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}"
+    ".st-key-acct_me button div {min-width:0;max-width:100%;}"
     ".st-key-acct_me button:hover p {text-decoration:underline;}"
-    ".st-key-acct_card [data-testid='stMarkdownContainer'] > div {display:flex;align-items:center;gap:10px;}"
     ".st-key-acct_card .ac-av {width:36px;height:36px;flex:none;border-radius:50%;background:#cecbf6;color:#26215c;"
     "display:flex;align-items:center;justify-content:center;font-weight:800;}"
-    ".st-key-acct_card .ac-nm {color:#fff;font-weight:700;font-size:0.98rem;line-height:1.3;}"
-    ".st-key-acct_card .ac-sub {color:#aab4c8;font-size:0.75rem;line-height:1.3;}"
-    ".st-key-acct_card button {border:1px solid #8a96b0 !important;border-radius:6px !important;padding:1px 8px !important;"
+    ".st-key-acct_card .ac-sub {color:#aab4c8;font-size:0.75rem;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}"
+    ".st-key-acct_card .st-key-auth_logout_top button {border:1px solid #8a96b0 !important;border-radius:6px !important;padding:2px 10px !important;"
     "min-height:0 !important;color:#e8ecf5 !important;white-space:nowrap;}"
-    ".st-key-acct_card button p {font-size:0.75rem !important;color:#e8ecf5 !important;}"
+    ".st-key-acct_card .st-key-auth_logout_top button p {font-size:0.75rem !important;color:#e8ecf5 !important;white-space:nowrap;}"
+    # 왼쪽 바를 좁히면: 사진·이름은 첫 줄, 로그아웃은 둘째 줄에 카드 폭 가득. 글자는 줄여 쓰지 않고 길면 … 로 끝낸다.
+    "@container (max-width: 236px) {"
+    ".st-key-acct_card {flex-wrap:wrap !important;}"
+    ".st-key-acct_card .st-key-acct_me {flex:1 1 0;}"
+    ".st-key-acct_card > div:last-child {flex:1 0 100% !important;width:100% !important;}"
+    ".st-key-acct_card .st-key-auth_logout_top button {width:100%;justify-content:center;padding:4px 10px !important;}"
+    "}"
     "</style>", unsafe_allow_html=True)
 
 
@@ -218,11 +246,14 @@ st.markdown(
     "[data-testid='stSidebarNav'] [data-testid='stSidebarNavLink'] span, [data-testid='stSidebarNav'] [data-testid='stSidebarNavLink'] p {font-size:1.15rem !important;}"
     "[data-testid='stSidebarNav'] [data-testid='stNavSectionHeader'], [data-testid='stSidebarNav'] header,"
     " [data-testid='stSidebarNav'] [data-testid='stNavSectionHeader'] span, [data-testid='stSidebarNav'] [data-testid='stNavSectionHeader'] p {font-size:1.05rem !important;font-weight:700 !important;}"
+    # 묶음 이름('오늘 운영'·'인력')은 메뉴 글자와 구분되게 차분한 금색(2026-12-08)
+    "[data-testid='stSidebarNav'] [data-testid='stNavSectionHeader'], [data-testid='stSidebarNav'] [data-testid='stNavSectionHeader'] *,"
+    " [data-testid='stSidebarNav'] header, [data-testid='stSidebarNav'] header * {color:#d6b76a !important;}"
     "[data-testid='stSidebarNav'] [data-testid='stSidebarNavLink'] {padding-top:6px;padding-bottom:6px;}"
     # 새 자동 접수 알림 카드: 화면 오른쪽 아래에 떠 있다
     ".st-key-pop_stack {position:fixed;right:24px;bottom:24px;width:270px;z-index:1000;gap:10px !important;}"
-    ".st-key-partner_pop, .st-key-worker_pop {background:#fff;border:2px solid #1d9e75;border-radius:12px;padding:10px 12px;"
-    "box-shadow:0 8px 24px rgba(15,110,86,.18);gap:6px !important;}"
+    ".st-key-partner_pop, .st-key-worker_pop {background:#fff;border:2px solid #1d9e75;border-radius:12px;padding:12px 12px;"
+    "box-shadow:0 8px 24px rgba(15,110,86,.18);gap:10px !important;}"
     # 돌봄인력 신청 알림은 보라색(돌봄 요청 초록과 구분)
     ".st-key-worker_pop {border-color:#534ab7;box-shadow:0 8px 24px rgba(83,74,183,.18);}"
     ".st-key-worker_pop .pp-h {font-size:0.92rem;font-weight:700;color:#26215c;}"
@@ -231,8 +262,10 @@ st.markdown(
     ".st-key-worker_pop .tm {font-size:0.76rem;color:#534ab7;}"
     ".st-key-worker_pop .dd {font-size:0.76rem;color:#5f5e5a;}"
     ".st-key-worker_pop .nm {font-size:0.88rem;font-weight:700;color:#26215c;}"
-    ".st-key-worker_pop [data-testid='stMarkdownContainer'] {padding-bottom:12px;}"
-    ".st-key-worker_pop button {min-height:1.9rem;padding:0 8px;}"
+    ".st-key-worker_pop [data-testid='stMarkdownContainer'] {padding-bottom:20px;}"
+    ".st-key-worker_pop button [data-testid='stMarkdownContainer'] {padding-bottom:0 !important;}"
+    ".st-key-worker_pop button {height:2.1rem;min-height:2.1rem !important;padding:0 8px !important;margin:0 !important;}"
+    ".st-key-worker_pop [data-testid='stHorizontalBlock'] {margin:0 !important;}"
     ".st-key-worker_pop button p {font-size:0.8rem !important;white-space:nowrap;}"
     ".st-key-worker_pop button[kind='primary'] {background:#534ab7;border-color:#534ab7;}"
     ".st-key-partner_pop .pp-h {font-size:0.92rem;font-weight:700;color:#04342c;}"
@@ -241,13 +274,20 @@ st.markdown(
     ".st-key-partner_pop .tm, .st-key-partner_pop .dd {font-size:0.76rem;color:#0f6e56;}"
     ".st-key-partner_pop .nm {font-size:0.88rem;font-weight:700;color:#04342c;}"
     ".st-key-partner_pop .pp-more {font-size:0.78rem;color:#5f5e5a;margin-top:4px;}"
-    ".st-key-partner_pop [data-testid='stMarkdownContainer'] {padding-bottom:12px;}"
-    ".st-key-partner_pop button {min-height:1.9rem;padding:0 8px;}"
+    ".st-key-partner_pop [data-testid='stMarkdownContainer'] {padding-bottom:20px;}"
+    ".st-key-partner_pop button [data-testid='stMarkdownContainer'] {padding-bottom:0 !important;}"
+    ".st-key-partner_pop button {height:2.1rem;min-height:2.1rem !important;padding:0 8px !important;margin:0 !important;}"
+    ".st-key-partner_pop [data-testid='stHorizontalBlock'] {margin:0 !important;}"
     ".st-key-partner_pop button p {font-size:0.8rem !important;white-space:nowrap;}"
     "[data-testid='stMainBlockContainer'] h1 {padding-top:0.25rem;display:flex;align-items:center;justify-content:space-between;"
     "gap:12px;flex-wrap:wrap;}"
-    f"[data-testid='stMainBlockContainer'] h1::after {{content:'{ORG_NAME}';font-size:0.95rem;font-weight:700;"
-    "color:#1f2937;white-space:nowrap;letter-spacing:0;}</style>",
+    f"[data-testid='stMainBlockContainer'] h1::after {{content:'{ORG_NAME}';font-size:1.08rem;font-weight:700;"
+    "color:#1f2937;white-space:nowrap;letter-spacing:0;margin-right:1.5rem;}"     # 오른쪽 끝에서 조금 띄움
+    # 제목 줄(화면 이름 + 기관 이름)은 스크롤해도 맨 위에 고정한다(2026-12-08 사용자 요청).
+    # 위쪽 60px 은 Streamlit 머리줄(왼쪽 바 다시 열기 단추 자리)이라 그 바로 아래에 붙인다.
+    "[data-testid='stMainBlockContainer'] > [data-testid='stVerticalBlock'] > [data-testid='stElementContainer']:has(h1)"
+    " {position:sticky;top:60px;z-index:900;background:#f3f5f9;box-shadow:0 0 0 100vmax #f3f5f9;clip-path:inset(0 -100vmax);}"
+    "</style>",
     unsafe_allow_html=True,
 )
 _live_popups()

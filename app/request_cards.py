@@ -495,7 +495,7 @@ def _apply(action: str, reason: str, reviewer: str) -> bool:
     if action != "확인 완료" and not reason.strip():
         st.error("보류·취소 사유를 입력해 주세요.")
         return False
-    # '확인 완료'면 배정 요청으로 바꿔 '매칭|돌봄·배정' 계산에 넣는다. 바꿀 수 없으면 확인 완료를 막는다.
+    # '확인 완료'면 배정 요청으로 바꿔 '매칭/돌봄·배정' 계산에 넣는다. 바꿀 수 없으면 확인 완료를 막는다.
     card_id = case["case_id"] if case is not None else f"직접-{card_key[:6]}"
     req, conv_problems = (None, [])
     if action == "확인 완료":
@@ -636,9 +636,9 @@ if last is not None:
         days = _open_days()
         if days and req["service_date"] not in days:
             st.warning(f"서비스일 {req['service_date']}은 운영일({days[0]}~{days[-1]} 평일)이 아니라 "
-                       "'매칭|돌봄·배정'에서 고를 수 없습니다.")
+                       "'매칭/돌봄·배정'에서 고를 수 없습니다.")
         else:
-            st.info(f"**{req['request_id']}** 요청이 배정 계산에 들어갔습니다. 왼쪽 메뉴 '**매칭|돌봄·배정**'에서 "
+            st.info(f"**{req['request_id']}** 요청이 배정 계산에 들어갔습니다. 왼쪽 메뉴 '**매칭/돌봄·배정**'에서 "
                     f"날짜 **{req['service_date']}**를 고르면 이 요청을 넣어 다시 계산합니다.")
     hist = store.card_history(card_key)
     if len(hist) > 1:

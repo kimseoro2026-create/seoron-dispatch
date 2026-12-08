@@ -43,6 +43,12 @@ st.markdown("""<style>
 .dm-date {font-size:1.35rem;font-weight:700;color:#1f2937;}
 .dm-pill {display:inline-block;font-size:0.75rem;border-radius:6px;padding:1px 8px;margin-left:8px;background:#e6f1fb;color:#0c447c;}
 .dm-kp {border:1px solid #d8dbe2;border-left:4px solid;border-radius:10px;padding:8px 12px;background:#fff;}
+.dm-kp.on {outline:2px solid #185fa5;outline-offset:-1px;background:#f5f9fd;}
+[class*='st-key-dmc_'] {position:relative;}
+[class*='st-key-dmc_']:hover .dm-kp:not(.on) {border-color:#9aa1ad;}
+[class*='st-key-dmb_'] {position:absolute !important;inset:0;z-index:3;margin:0 !important;width:100% !important;height:100% !important;}
+[class*='st-key-dmb_'] > div, [class*='st-key-dmb_'] .stButton {width:100% !important;height:100% !important;}
+[class*='st-key-dmb_'] button {width:100% !important;height:100% !important;opacity:0;cursor:pointer;}
 .dm-kp .k {font-size:0.82rem;color:#5b6475;}
 .dm-kp .v {font-size:1.5rem;font-weight:600;color:#1f2937;line-height:1.3;}
 .dm-kp .v small {font-size:0.9rem;font-weight:500;margin-left:2px;}
@@ -228,20 +234,23 @@ def _cat(u: dict) -> str:
 _ss = st.session_state
 dates = _dates()
 if not dates:
-    st.title("매칭|돌봄·배정")
+    st.title("매칭/돌봄·배정")
     st.error("data/processed/requests.csv 가 없습니다. python -m f0 all --offline 을 먼저 실행하세요.")
     st.stop()
 # 오늘부터 보인다(지난 날짜는 숨김, 12/02 사용자 요청). 다른 화면에서 넘어오면 그 날짜를 미리 고른다.
 from app._today import from_today, today_str  # noqa: E402
 dates, _has_future = from_today(dates)
 _goto = _ss.pop("goto_date", None)
-_focus = _ss.pop("goto_focus", None)            # 오늘의 현황 '처리하기'에서 넘어오면 "decide"
+_focus = _ss.pop("goto_focus", None)            # 오늘의 현황에서 넘어온 자리: decide / approve / release
+_arrive_note = _ss.pop("goto_note", "")         # 도착한 자리에 빨갛게 적을 글
 if _goto in dates:
     _ss["dc_date"] = _goto
 if _ss.get("dc_date") not in dates:
     _ss["dc_date"] = dates[0]
 if _focus == "decide":
     _ss["dm_tab"] = "매칭 불가 처리"
+if _focus in ("approve", "release"):
+    _ss["dm_tab"] = "승인하기"
 _tab_next = _ss.pop("dm_tab_next", None)        # 버튼으로 다른 탭으로 넘길 때(탭 위젯을 그리기 전에 바꾼다)
 if _tab_next in TABS:
     _ss["dm_tab"] = _tab_next
@@ -253,7 +262,7 @@ for _k, _opts, _dflt in (("dm_tab", TABS, TABS[0]), ("dm_algo", ALGOS, "AI 최�
 date = _ss["dc_date"]
 algo = _ss["dm_algo"]
 
-st.title("매칭|돌봄·배정")
+st.title("매칭/돌봄·배정")
 import datetime as dt  # noqa: E402
 _d = dt.date.fromisoformat(date)
 h1, h2, h3 = st.columns([3.2, 1.1, 1.1], vertical_alignment="center")
@@ -413,6 +422,17 @@ from app._combine import folder_tab_css  # noqa: E402
 
 _count = {"승인하기": len(pending), "매칭 불가 처리": n_open}
 st.markdown(folder_tab_css("dm_tab"), unsafe_allow_html=True)
+# 날짜 줄과 탭 줄도 제목 줄(main.py, 위 117px 까지) 아래에 고정한다(2026-12-08 사용자 요청).
+# 줄 사이 16px 띄움도 바탕색으로 채워(padding 16 + margin -16) 고정된 뒤에도 간격이 같고 아래 내용이 비치지 않는다.
+# 날짜 줄은 117px(높이 40 + 띄움 16 = 56), 탭은 173px 에 붙인다.
+st.markdown("<style>"
+            "[data-testid='stMainBlockContainer'] > [data-testid='stVerticalBlock'] > div:has(.dm-date)"
+            " {position:sticky;top:117px;z-index:898;padding-top:16px;margin-top:-16px;background:#f3f5f9;box-shadow:0 0 0 100vmax #f3f5f9;"
+            "clip-path:inset(-20px -100vmax 0 -100vmax);}"
+            "[data-testid='stMainBlockContainer'] > [data-testid='stVerticalBlock'] > div.st-key-dm_tab"
+            " {position:sticky;top:173px;z-index:897;padding-top:16px;margin-top:-16px;background:#f3f5f9;box-shadow:0 0 0 100vmax #f3f5f9;"
+            "clip-path:inset(-20px -100vmax 0 -100vmax);}"
+            "</style>", unsafe_allow_html=True)
 st.segmented_control("탭", TABS, key="dm_tab", label_visibility="collapsed",
                      format_func=lambda t: f"{t} {_count[t]}" if _count.get(t) else t)
 tab = _ss.get("dm_tab") or TABS[0]
@@ -420,8 +440,8 @@ STATE_COLOR = {"확정": "#085041", "승인 기다림": "#0c447c", "직접 매�
                "매칭 불가": "#a32d2d"}
 
 
-def _kp(col, label: str, value, unit: str, color: str, sub: str = "", tip: str = "") -> None:
-    col.markdown(f"<div class='dm-kp' style='border-left-color:{color}'><div class='k'>{label}{_tip(tip) if tip else ''}</div>"
+def _kp(col, label: str, value, unit: str, color: str, sub: str = "", tip: str = "", on: bool = False) -> None:
+    col.markdown(f"<div class='dm-kp{' on' if on else ''}' style='border-left-color:{color}'><div class='k'>{label}{_tip(tip) if tip else ''}</div>"
                  f"<div class='v'>{value}<small>{unit}</small></div><div class='s'>{sub or '&nbsp;'}</div></div>",
                  unsafe_allow_html=True)
 
@@ -438,10 +458,11 @@ def _not_usable_box() -> None:
     bad = lock_conflicts(inst_d, confirmed)
     if bad:
         ids = sorted({v.get("request_id") or "" for v in bad} - {""})
-        st.warning(f"확정된 일정 중 {len(ids)}건이 지금 요청 목록·근무 규칙과 맞지 않음. 확정을 고정한 채로는 매칭할 수 없음. "
-                   "'승인하기' 탭 맨 아래 확정 해제로 정리 필요")
-        st.dataframe(violation_frame(bad), width="stretch", hide_index=True)
-        _release_box()
+        with _Arrive("release"):
+            st.warning(f"확정된 일정 중 {len(ids)}건이 지금 요청 목록·근무 규칙과 맞지 않음. 확정을 고정한 채로는 매칭할 수 없음. "
+                       "아래 확정 해제로 정리 필요")
+            st.dataframe(violation_frame(bad), width="stretch", hide_index=True)
+            _release_box()
 
 
 def _chips(items: list[tuple[str, str, str]]) -> str:
@@ -489,22 +510,27 @@ def _result_rows() -> list[dict]:
         when, travel = _when(rid, a)
         start = int(a["arrive_min"]) if a else int(r["earliest_start_min"])
         rows.append({"_start": start, "_prio": int(r.get("priority") or 1), "_late": int(r["latest_start_min"]),
-                     "_wid": a["worker_id"] if a else "", "_travel": travel,
+                     "_asked": str(r.get("requested_at") or ""),
                      "돌봄하는 날": f"{int(date[5:7])}/{int(date[8:10])} {_hhmm(start)}",
                      "요청": rid,
                      "어르신 · 서비스": f"{elder_label(r['beneficiary_id'], _enames)} · "
                                     f"{SERVICE_KO.get(r['service_type'], r['service_type'])}",
                      "긴급": "긴급" if int(r.get("priority") or 1) >= 2 else "",
                      "돌보미": worker_label(a["worker_id"], _wnames) if a else "",
-                     "이동": f"{travel}분" if travel is not None else "-",
+                     "댁까지 이동": f"{travel}분" if travel is not None else "-",
                      "시간": when, "상태": state,
                      "직접 넣은 요청": "예" if rid in cards else ""})
     return rows
 
 
 # ── 탭 1: 매칭 결과 ───────────────────────────────────────────────────────
-SORTS = ["날짜순", "거리순", "AI 매칭순", "돌봄 긴급순"]
+SORTS = ["날짜순", "요청일순", "돌봄 긴급순"]
 RES_STATES = ["전체", "확정", "승인 기다림", "매칭 불가"]
+RES_COLOR = {"전체": "#1f2a44", "확정": "#1d9e75", "승인 기다림": "#2f5d8a", "매칭 불가": "#e24b4a"}
+
+
+def _set_res(state: str) -> None:
+    _ss["dm_res"] = state
 
 
 def _tab_results() -> None:
@@ -516,27 +542,21 @@ def _tab_results() -> None:
     for k_, opts, dflt in (("dm_res", RES_STATES, "전체"), ("dm_sort", SORTS, "날짜순")):
         if _ss.get(k_) not in opts:
             _ss[k_] = dflt
-    f1, f2 = st.columns([4, 1], vertical_alignment="center")
-    f1.segmented_control("상태", RES_STATES, key="dm_res", label_visibility="collapsed",
-                         format_func=lambda s_: f"{s_} {cnt[s_]}")
-    g1, g2 = st.columns([4, 1], vertical_alignment="center")
+    state = _ss.get("dm_res") or "전체"
+    # 숫자 칸 = 상태 거르기(누르면 아래 표가 그 상태로)
+    for i_, (col, s_) in enumerate(zip(st.columns(4), RES_STATES)):
+        with col.container(key=f"dmc_{i_}"):
+            _kp(st, s_, cnt[s_], "건", RES_COLOR[s_], on=state == s_)
+            st.button(s_, key=f"dmb_{i_}", on_click=_set_res, args=(s_,))
+    g1, g2, g3 = st.columns([3, 1.2, 1], vertical_alignment="center")
     g1.segmented_control("정렬", SORTS, key="dm_sort", label_visibility="collapsed",
-                         help="거리순: 돌보미 이동이 짧은 순 · AI 매칭순: AI가 짠 돌보미별 동선 순서 · "
+                         help="요청일순: 요청이 먼저 들어온 순 · "
                               "돌봄 긴급순: 퇴원 14일 안 된 어르신 먼저, 그다음 늦어도 시작할 시각 순 · 매칭 불가는 맨 뒤")
     by_worker = g2.toggle("돌보미별 보기", key="dm_by_worker")
-    k1, k2, k3, k4 = st.columns(4)
-    _kp(k1, "확정", cnt["확정"], "건", "#1d9e75")
-    _kp(k2, "승인 기다림", cnt["승인 기다림"], "건", "#2f5d8a")
-    _kp(k3, "매칭 불가", cnt["매칭 불가"], "건", "#e24b4a")
-    _kp(k4, "규칙 위반", len(d_sel["rep"].violations), "건", "#888780", "따로 만든 검사기로 다시 검사")
-
-    state = _ss.get("dm_res") or "전체"
     show = [x for x in rows if state == "전체" or x["상태"] == state]
     sort = _ss.get("dm_sort") or "날짜순"
-    big = 10 ** 6
     keyf = {"날짜순": lambda x: (x["_start"], x["요청"]),
-            "거리순": lambda x: (x["_travel"] if x["_travel"] is not None else big, x["_start"]),
-            "AI 매칭순": lambda x: (x["_wid"] == "", x["_wid"], x["_start"]),
+            "요청일순": lambda x: (x["_asked"], x["요청"]),
             "돌봄 긴급순": lambda x: (-x["_prio"], x["_late"], x["요청"])}[sort]
     show.sort(key=lambda x: (x["상태"] == "매칭 불가", keyf(x)) if sort != "날짜순" else keyf(x))
     if not show:
@@ -545,8 +565,8 @@ def _tab_results() -> None:
     df = pd.DataFrame(show).drop(columns=[c for c in show[0] if c.startswith("_")])
     if not day_cards:
         df = df.drop(columns=["직접 넣은 요청"])
-    st.download_button("CSV 내려받기", df.to_csv(index=False).encode("utf-8-sig"), key="dm_res_csv",
-                       file_name=f"matching-{state}-{date}.csv", mime="text/csv")
+    g3.download_button("CSV 내려받기", df.to_csv(index=False).encode("utf-8-sig"), key="dm_res_csv",
+                       file_name=f"matching-{state}-{date}.csv", mime="text/csv", width="stretch")
 
     def _sty(d: pd.DataFrame):
         return d.style.map(lambda v: f"color:{STATE_COLOR.get(v, '#1f2937')};font-weight:600", subset=["상태"]) \
@@ -591,12 +611,12 @@ def _tab_match() -> None:
     _kp(k2, "매칭됨", len(proposal), "건", "#1d9e75", f"들어온 {total}건 중 · 확정 {len(confirmed_ids & set(req_by_id))}건")
     _kp(k3, "매칭 불가", len(unassigned), "건", "#e24b4a",
         f"못 받은 어르신 {len(people - served)}명 · 처리 안 함 {n_open}건")
-    _kp(k4, "규칙 위반", len(d_sel["rep"].violations), "건", "#888780", "따로 만든 검사기로 다시 검사",
+    _kp(k4, "규칙 위반", len(d_sel["rep"].violations), "건", "#888780", "",
         "근무시간·휴게·자격·병원 예약 시각을 어긴 건수")
     n_lock = len(confirmed_ids & set(req_by_id))
     if not d_sel["rep"].violations:
         st.markdown("<div style='background:#e1f5ee;color:#085041;border-radius:8px;padding:8px 12px;margin:10px 0 4px;"
-                    "font-size:0.9rem'>근무시간·휴게·자격·병원 예약 시각을 모두 지킴(위반 0건) · 따로 만든 검사기로 다시 확인함"
+                    "font-size:0.9rem'>근무시간·휴게·자격·병원 예약 시각을 모두 지킴(위반 0건)"
                     + (f" · 확정된 {n_lock}건은 잠가 두고 나머지만 다시 매칭함" if n_lock else "") + "</div>",
                     unsafe_allow_html=True)
     if plan_exclude:
@@ -780,11 +800,45 @@ def _approve(rids: list[str], approve_inst: dict, plan: list[dict], seen_version
         st.dataframe(violation_frame(res.violations), width="stretch", hide_index=True)
 
 
+class _Arrive:
+    """오늘의 현황에서 '확인하기'로 온 그 자리: 빨간 테두리와 글, 그 자리로 화면 이동. 아니면 아무것도 안 한다."""
+
+    def __init__(self, kind: str, extra: str = ""):
+        self.on = _focus == kind
+        self.extra = extra
+        self.box = None
+
+    def __enter__(self):
+        if self.on:
+            import streamlit.components.v1 as components
+            st.markdown("<style>.st-key-dm_arrive {outline:2px solid #e24b4a;outline-offset:4px;border-radius:10px;"
+                        "padding:4px 2px;}</style>", unsafe_allow_html=True)
+            self.box = st.container(key="dm_arrive")
+            self.box.__enter__()
+            if _arrive_note:
+                st.markdown(f"<span style='display:inline-block;background:#fcebeb;color:#791f1f;font-weight:600;"
+                            f"font-size:0.85rem;border-radius:6px;padding:2px 10px'>{html.escape(_arrive_note + self.extra)}</span>",
+                            unsafe_allow_html=True)
+            components.html("<script>(function(){const d=window.parent.document;let n=0;const t=setInterval(function(){"
+                            "const el=d.querySelector('.st-key-dm_arrive');n++;"
+                            "if(el){el.scrollIntoView({block:'start'});let p=el.parentElement;"
+                            "while(p&&!(p.scrollHeight>p.clientHeight+1&&/(auto|scroll)/.test(getComputedStyle(p).overflowY)))p=p.parentElement;"
+                            "if(p)p.scrollTop=Math.max(0,p.scrollTop-110);clearInterval(t);}"
+                            "if(n>50)clearInterval(t);},120);})();</script>", height=0)
+        return self
+
+    def __exit__(self, *a):
+        if self.box is not None:
+            self.box.__exit__(*a)
+        return False
+
+
 def _release_box() -> None:
     """확정 해제(사유 필수). 승인하기 탭 맨 아래, 확정 일정이 규칙과 안 맞을 때도 보인다."""
     if not confirmed:
         return
-    with st.expander(f"확정 해제 (사유 꼭 적기) · 확정된 매칭 {len(confirmed)}건 · 일정 버전 {_store.schedule_version(date)}"):
+    with st.expander(f"확정 해제 (사유 꼭 적기) · 확정된 매칭 {len(confirmed)}건 · 일정 버전 {_store.schedule_version(date)}",
+                     expanded=_focus == "release"):
         lab = {c["request_id"]: f"{c['request_id']} · {worker_label(c['worker_id'], _wnames)} · {_hhmm(c['arrive_min'])}"
                for c in confirmed}
         rel_id = st.selectbox("해제할 요청", list(lab), format_func=lab.get, key=f"rel_{date}")
@@ -838,8 +892,10 @@ def _tab_approve() -> None:
             st.rerun()
         return
     if not plan_pending:
-        st.info("승인 기다리는 매칭이 없음")
-        _release_box()
+        with _Arrive("approve"):
+            st.info("승인 기다리는 매칭이 없음")
+        with _Arrive("release"):
+            _release_box()
         return
 
     # 줄마다 결정(수락·거부·보류)과 거부 사유. '모두 수락으로 채우기'는 표를 다시 그려 채운다.
@@ -853,6 +909,7 @@ def _tab_approve() -> None:
             dec[a_["request_id"]] = {"결정": "수락", "거부 사유": dec.get(a_["request_id"], {}).get("거부 사유", "")}
         _ss[vkey] += 1
 
+    _arr = _Arrive("approve", f" {len(plan_pending)}건").__enter__()
     t1, t0, t2, t3 = st.columns([2.2, 1.2, 1.4, 1.1], vertical_alignment="center")
     t1.markdown(f"<div class='dm-h'>승인 기다림 {len(plan_pending)}건</div>", unsafe_allow_html=True)
     # 로그인하지 않았으면 누가 승인하는지 적는다(감사 기록에 남는다). 로그인했으면 칸 없이 그 이름을 쓴다.
@@ -880,6 +937,7 @@ def _tab_approve() -> None:
     for row in edited.to_dict("records"):
         dec[row["요청"]] = {"결정": row["결정"] or "보류", "거부 사유": (row["거부 사유"] or "").strip()}
     st.caption("돌보미를 바꾸면 승인할 때 규칙을 다시 검사함 · 수락한 건만 확정됨")
+    _arr.__exit__(None, None, None)
 
     if go:
         acc = [r_["요청"] for r_ in rows if dec[r_["요청"]]["결정"] == "수락"]
@@ -952,7 +1010,8 @@ def _tab_approve() -> None:
 
     if transit_share > 0 and not FIELD:
         _transit_check()
-    _release_box()
+    with _Arrive("release"):
+        _release_box()
 
 
 # 대중교통 인력 이동 실제 확인(docs/travel_modes_plan.md 3-2의 3번). 매칭안이 지나는 연결 구간만 ODsay 로 조회한다.

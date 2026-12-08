@@ -10,8 +10,14 @@ pytestmark = pytest.mark.skipif(not (ROOT / "data" / "processed" / "requests.csv
                                 reason="생성 데이터 없음")
 
 
+def _counts(at) -> dict[str, int]:
+    """진행 막대 아래 범례(상태 이름 + 건수)에서 읽는다. 0건인 상태는 범례에 없다(2026-12-09 '상세 확인' 뺌)."""
+    from tests._status_helpers import status_counts
+    return status_counts(at)
+
+
 def _metric(at, label):
-    return next(m.value for m in at.metric if m.label == label)
+    return f"{_counts(at).get(label, 0)}건"
 
 
 def _table(at):
@@ -25,7 +31,8 @@ def test_status_flow(_temp_store):
     st_page.run()
     assert not st_page.exception, [e.message for e in st_page.exception]
     date = "2026-11-02"
-    st_page.selectbox(key="status_date").set_value(date).run()
+    st_page.session_state["status_date"] = date   # 운영일 목록 칸은 뺐다(12/09)
+    st_page.run()
     assert _metric(st_page, "승인 기다림") == "0건" and _metric(st_page, "매칭 기다림") != "0건"
     assert any("매칭을 아직 하지 않았습니다" in m.value for m in st_page.markdown)
 
@@ -42,12 +49,12 @@ def test_status_flow(_temp_store):
     confirmed = int(_metric(st_page, "확정").rstrip("건"))
     assert confirmed > 0 and _metric(st_page, "승인 기다림") == "0건"     # AI 최적화안을 모두 확정했으므로
     assert int(_metric(st_page, "매칭 불가").rstrip("건")) > 0
-    total = sum(int(m.value.rstrip("건")) for m in st_page.metric)     # 상태별 건수 합 = 목록 행 수
+    total = sum(_counts(st_page).values())     # 상태별 건수 합 = 목록 행 수
     assert len(_table(st_page)) == total
 
     # 서비스 필터를 바꿔도 숫자와 표가 같다
     st_page.selectbox(key="status_service").set_value("병원동행").run()
-    total = sum(int(m.value.rstrip("건")) for m in st_page.metric)
+    total = sum(_counts(st_page).values())
     table = _table(st_page)
     assert len(table) == total and all(v.startswith("병원동행") for v in table["서비스"])
 

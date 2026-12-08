@@ -53,7 +53,7 @@ def test_ai_plan_first_four_tabs(monkeypatch, _temp_store):
     monkeypatch.setenv("SEORON_TODAY", "2026-12-02")
     at = day_page().run()
     assert at.session_state["dm_tab"] == "매칭 결과"
-    assert list(kpis(at))[:3] == ["확정", "승인 기다림", "매칭 불가"]
+    assert list(kpis(at)) == ["전체", "확정", "승인 기다림", "매칭 불가"]   # 규칙 위반 칸은 뺌(12/09)
     at.session_state["dm_tab"] = "매칭하기"
     at.run()
     assert not at.exception, [e.message for e in at.exception]

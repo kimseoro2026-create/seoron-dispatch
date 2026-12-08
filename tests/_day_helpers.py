@@ -14,7 +14,7 @@ def kpis(at) -> dict[str, tuple[int, str]]:
     """숫자 칸(dm-kp) 이름 → (숫자, 아래 작은 글)."""
     out = {}
     for m in at.markdown:
-        hit = re.search(r"class='dm-kp'.*?<div class='k'>(.*?)(?:<span|</div>).*?<div class='v'>(\d+)<small>.*?"
+        hit = re.search(r"class='dm-kp(?: on)?'.*?<div class='k'>(.*?)(?:<span|</div>).*?<div class='v'>(\d+)<small>.*?"
                         r"<div class='s'>(.*?)</div>", m.value, re.S)
         if hit:
             out[hit.group(1).strip()] = (int(hit.group(2)), hit.group(3))
