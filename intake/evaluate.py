@@ -140,7 +140,9 @@ def run(method: str, model: str | None = None, limit: int | None = None, allow_l
     results: dict[str, ExtractResult] = {}
     rows: list[dict] = []
     for i, c in enumerate(cases, 1):
-        res = extract_card(c["text"], method, model=model, allow_live=allow_live, prompt_version=prompt_version)
+        # 정확도는 한 모델의 성능이므로 예비 모델로 바꾸지 않는다(2026-12-08)
+        res = extract_card(c["text"], method, model=model, allow_live=allow_live, prompt_version=prompt_version,
+                           fallback=False)
         results[c["case_id"]] = res
         rows.extend(score_case(c, res))
         mark = res.error or res.status

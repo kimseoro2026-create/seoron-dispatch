@@ -108,7 +108,7 @@ def parse_json(text: str) -> dict | None:
 def extract_card(text: str, method: str = "llm", *, model: str | None = None, allow_live: bool = True,
                  prompt_version: str = PROMPT_VERSION,
                  use_cache: bool = True, cache_dir=llm.DEFAULT_CACHE_DIR,
-                 log_path=llm.DEFAULT_LOG_PATH) -> ExtractResult:
+                 log_path=llm.DEFAULT_LOG_PATH, fallback: bool = True) -> ExtractResult:
     if method == "rules":
         raw = extract_rules(text)
         return ExtractResult(check=validate_card(text, raw), method="rules", source="mock", raw=raw)
@@ -120,7 +120,7 @@ def extract_card(text: str, method: str = "llm", *, model: str | None = None, al
         if allow_live:
             res = llm.complete(system, user, prompt_version=prompt_version, model=model,
                                use_cache=use_cache, cache_dir=cache_dir, log_path=log_path,
-                               purpose="request_card")
+                               purpose="request_card", fallback=fallback)
         else:
             mdl = model or (llm.load_config().model if llm.load_config() else None)
             hit = llm.read_cache(llm.cache_key(mdl or "", prompt_version, system, user), cache_dir)

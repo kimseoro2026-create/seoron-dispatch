@@ -8,6 +8,9 @@
 - 호출 기록(모델·프롬프트 버전·처리시간·토큰·오류·입력 해시)을 남긴다(PRD 10.8).
   키와 원문은 기록·오류 메시지에 남기지 않는다.
 - 실패는 LLMError로 올린다. 빈 문자열이나 가짜 결과로 바꾸지 않는다.
+- 예비 모델(LLM_FALLBACK_MODELS, 쉼표로 여러 개)을 두면, 기본 모델이 hedge_after_s(LLM_HEDGE_AFTER_S, 기본 15초)
+  안에 답하지 않거나 실패할 때 예비 모델에도 같은 요청을 보내고 먼저 온 답을 쓴다(2026-12-08: 게이트웨이에서
+  같은 순간에도 모델마다 5초·60초 넘게 차이가 났다). 결과·기록·저장에는 실제로 답한 모델 이름을 남긴다.
 """
 from __future__ import annotations
 
@@ -36,6 +39,8 @@ class LLMConfig:
     model: str
     timeout_s: float = 90.0
     max_retries: int = 3
+    fallback_models: tuple[str, ...] = ()
+    hedge_after_s: float = 15.0
 
     def __repr__(self) -> str:  # 키가 로그·오류에 찍히지 않게 한다
         return f"LLMConfig(base_url={self.base_url!r}, model={self.model!r}, api_key=***)"
@@ -66,7 +71,13 @@ def load_config(env_path: str | Path | None = ".env", model: str | None = None) 
     mdl = (model or os.getenv("LLM_MODEL", "")).strip()
     if not (base and key and mdl):
         return None
-    return LLMConfig(base_url=base, api_key=key, model=mdl)
+    fallbacks = tuple(dict.fromkeys(m.strip() for m in os.getenv("LLM_FALLBACK_MODELS", "").split(",")
+                                    if m.strip() and m.strip() != mdl))
+    try:
+        hedge = float(os.getenv("LLM_HEDGE_AFTER_S", "") or 15.0)
+    except ValueError:
+        hedge = 15.0
+    return LLMConfig(base_url=base, api_key=key, model=mdl, fallback_models=fallbacks, hedge_after_s=hedge)
 
 
 def sha256(s: str) -> str:
@@ -163,14 +174,66 @@ class _Retryable(Exception):
     pass
 
 
+def _race(cfg: LLMConfig, system: str, user: str, max_tokens: int, temperature: float,
+          images: list[bytes] | None) -> tuple[dict | None, str | None, str]:
+    """기본 모델에 먼저 보내고, hedge_after_s 안에 답이 없거나 실패하면 예비 모델에도 보낸다.
+    먼저 온 성공 답을 쓴다. 돌려주는 값: (응답, 오류, 답한 모델). 늦게 오는 답은 버린다."""
+    from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+    from dataclasses import replace
+
+    models = [cfg.model, *[m for m in cfg.fallback_models if m != cfg.model]]
+    budget = cfg.max_retries + len(models)          # 모델마다 한 번 + 재시도 횟수
+    pool = ThreadPoolExecutor(max_workers=budget)
+    running: dict = {}
+    launched = 0
+    err: str | None = None
+
+    def launch():
+        nonlocal launched
+        m = models[launched % len(models)]
+        running[pool.submit(_call_messages, replace(cfg, model=m), system, user, max_tokens,
+                            temperature, images)] = m
+        launched += 1
+
+    try:
+        launch()
+        while running:
+            done, _ = wait(running, timeout=cfg.hedge_after_s, return_when=FIRST_COMPLETED)
+            if not done:                             # 아직 아무도 답하지 않음 → 다음 모델에도 보낸다
+                if launched < budget:
+                    launch()
+                continue
+            for f in done:
+                m = running.pop(f)
+                try:
+                    data = f.result()
+                except (_Retryable, LLMError) as e:
+                    err = str(e)
+                    if launched < budget:
+                        launch()
+                    continue
+                if not "".join(c.get("text", "") for c in data.get("content", [])
+                               if c.get("type") == "text").strip():
+                    err = "빈 응답"
+                    if launched < budget:
+                        launch()
+                    continue
+                return data, None, m
+        return None, err or "응답 없음", cfg.model
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+
+
 def complete(system: str, user: str, *, prompt_version: str, config: LLMConfig | None = None,
              max_tokens: int = 2000, temperature: float = 0.0, use_cache: bool = True,
              cache_dir: Path = DEFAULT_CACHE_DIR, log_path: Path | None = DEFAULT_LOG_PATH,
-             purpose: str = "", model: str | None = None, images: list[bytes] | None = None) -> LLMResult:
+             purpose: str = "", model: str | None = None, images: list[bytes] | None = None,
+             fallback: bool = True) -> LLMResult:
     """LLM 한 번 호출(또는 저장 결과 재사용). 실패하면 LLMError.
 
     model 을 주면 설정 모델 대신 그 모델을 쓴다(키 없이 저장 결과만 찾을 때도 쓴다).
     images 를 주면 사진(바이트)도 함께 보낸다. 저장 열쇠·입력 해시에는 사진 해시가 들어간다(사진 원본은 남기지 않음).
+    fallback=False 면 예비 모델을 쓰지 않는다(정확도 평가처럼 한 모델만 재야 할 때).
     """
     cfg = config or load_config(model=model)
     if cfg is not None and model and cfg.model != model:
@@ -195,6 +258,45 @@ def complete(system: str, user: str, *, prompt_version: str, config: LLMConfig |
     t0 = time.time()
     err: str | None = None
     data: dict | None = None
+    used_model = cfg.model
+    if cfg.fallback_models and fallback:
+        data, err, used_model = _race(cfg, system, user, max_tokens, temperature, images)
+    else:
+        data, err = _sequential(cfg, system, user, max_tokens, temperature, images)
+    latency = round(time.time() - t0, 2)
+
+    usage = (data or {}).get("usage", {}) or {}
+    log = {
+        "at": dt.datetime.now().isoformat(timespec="seconds"), "purpose": purpose, "model": used_model,
+        "requested_model": cfg.model,
+        "prompt_version": prompt_version, "input_hash": input_hash, "latency_s": latency,
+        "input_tokens": usage.get("input_tokens"), "output_tokens": usage.get("output_tokens"),
+        "error": err,
+    }
+    _log(log, log_path)
+    if err is not None or data is None:
+        raise LLMError(err or "응답 없음")
+
+    text = "".join(c.get("text", "") for c in data.get("content", []) if c.get("type") == "text")
+    if not text.strip():
+        raise LLMError("빈 응답")
+    result = LLMResult(text=text, model=data.get("model", used_model), source="live",
+                       prompt_version=prompt_version, input_hash=input_hash, latency_s=latency,
+                       input_tokens=usage.get("input_tokens"), output_tokens=usage.get("output_tokens"))
+    if use_cache:
+        _write_cache(key, {
+            "model": result.model, "requested_model": cfg.model, "prompt_version": prompt_version,
+            "input_hash": input_hash, "text": text, "created_at": log["at"],
+            "input_tokens": result.input_tokens, "output_tokens": result.output_tokens,
+        }, cache_dir)
+    return result
+
+
+def _sequential(cfg: LLMConfig, system: str, user: str, max_tokens: int, temperature: float,
+                images: list[bytes] | None) -> tuple[dict | None, str | None]:
+    """예비 모델이 없을 때: 같은 모델로 재시도한다(429·5xx·연결 오류만, 점점 길게 쉬며)."""
+    err: str | None = None
+    data: dict | None = None
     for attempt in range(cfg.max_retries + 1):
         try:
             data = _call_messages(cfg, system, user, max_tokens, temperature, images)
@@ -207,29 +309,4 @@ def complete(system: str, user: str, *, prompt_version: str, config: LLMConfig |
         except LLMError as e:
             err = str(e)
             break
-    latency = round(time.time() - t0, 2)
-
-    usage = (data or {}).get("usage", {}) or {}
-    log = {
-        "at": dt.datetime.now().isoformat(timespec="seconds"), "purpose": purpose, "model": cfg.model,
-        "prompt_version": prompt_version, "input_hash": input_hash, "latency_s": latency,
-        "input_tokens": usage.get("input_tokens"), "output_tokens": usage.get("output_tokens"),
-        "error": err,
-    }
-    _log(log, log_path)
-    if err is not None or data is None:
-        raise LLMError(err or "응답 없음")
-
-    text = "".join(c.get("text", "") for c in data.get("content", []) if c.get("type") == "text")
-    if not text.strip():
-        raise LLMError("빈 응답")
-    result = LLMResult(text=text, model=data.get("model", cfg.model), source="live",
-                       prompt_version=prompt_version, input_hash=input_hash, latency_s=latency,
-                       input_tokens=usage.get("input_tokens"), output_tokens=usage.get("output_tokens"))
-    if use_cache:
-        _write_cache(key, {
-            "model": result.model, "requested_model": cfg.model, "prompt_version": prompt_version,
-            "input_hash": input_hash, "text": text, "created_at": log["at"],
-            "input_tokens": result.input_tokens, "output_tokens": result.output_tokens,
-        }, cache_dir)
-    return result
+    return data, err
