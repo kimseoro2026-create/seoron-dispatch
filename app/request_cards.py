@@ -35,19 +35,14 @@ VARIANT_LABEL = {
     "freeform": "양식 없는 메모",
 }
 ACTIONS = ("확인 완료", "보류", "취소")
-# 현장 체험에서 보여 줄 연습용 예시(쉬운 이름)
-PRACTICE = [("E01", "연습 ① 병원동행 메모"), ("H01", "연습 ② 가사지원 메모"), ("H03", "연습 ③ 시간이 빠진 메모")]
 
-from app._auth import actor_input, field_mode  # noqa: E402
+# 2026-12-08 사용자 결정: 현장 체험(field) 계정도 전체(full) 계정과 같은 상담 메모 화면을 쓴다
+# (붙여넣기·메모 파일·사진 업로드·넣은 메모 목록·카드 목록·실시간 AI 정리). 12/01 에 field 를 줄였던 이유
+# (AI 포인트 소진)가 없어졌다. 숨긴 메뉴와 매칭 화면의 실험용 버튼은 그대로 field 에서 숨긴다.
+from app._auth import actor_input  # noqa: E402
 
-FIELD = field_mode()
 if not globals().get("EMBEDDED"):
     st.title("요청 카드 검토")
-_TIP = ("전화·상담 메모를 배정에 필요한 항목(요청 카드)으로 정리합니다. AI는 정리만 하고, 확인은 담당자가 합니다. "
-        "확인 완료된 카드만 배정 대상이 됩니다.")
-if FIELD:
-    st.markdown(f"<div style='margin:2px 0 12px;color:#4b5563;font-size:0.92rem;'>{html.escape(_TIP)}</div>",
-                unsafe_allow_html=True)
 # 메모 칸이 비어 있을 때 회색으로 보이는 쓰는 예시(가상)
 _EXAMPLE = ("[상담 메모] 접수 2026-12-08 10:12 · 보호자 전화\n"
             "B0033 어르신, 12월 10일 아주사랑마취통증의학과의원 외래 10:30.\n"
@@ -100,7 +95,7 @@ saved_models = _cached_models(_n_cache_files())
 options = [(f"AI 정리 · 저장된 결과" + (f" ({m})" if len(saved_models) > 1 else ""), "llm", m, False)
            for m in saved_models]
 options.append(("규칙으로 정리 (비교용 모의)", "rules", None, False))
-if cfg and not FIELD:      # 현장 체험에서는 외부 AI 호출을 숨긴다(저장된 결과·규칙만)
+if cfg:
     options.append(("AI 정리 · 지금 새로 호출", "llm", cfg.model, True))
 
 # 방식 고르기는 화면에 두지 않는다(2026-12-08). 키가 있으면 AI를 새로 부르고(같은 메모는 저장 결과 재사용),
@@ -168,160 +163,146 @@ case = None
 memos: list[dict] = []        # 이번에 넣은 메모 {"where": 넣은 시각·파일 이름, "text": 글}
 where = ""
 paste_mode = True
-if FIELD:
-    # 현장 체험: 붙여넣기를 먼저 두고, 예시는 연습용 3개만 쉬운 이름으로 보여 준다.
-    practice = [(cid, lab) for cid, lab in PRACTICE if any(c["case_id"] == cid for c in cases)]
-    choice = st.radio("메모", ["붙여넣기"] + [lab for _, lab in practice], horizontal=True,
-                      label_visibility="collapsed", key="memo_choice")
-    pid = next((cid for cid, lab in practice if lab == choice), None)
-    case = next((c for c in cases if c["case_id"] == pid), None)
-    if case is None:
-        text = st.text_area("상담 메모를 붙여넣으세요 (가상 내용만)", height=180)
-    else:
-        st.caption("연습용 가상 메모입니다. 아래에서 정리된 결과를 원문과 비교해 보세요.")
-        text = case["text"]
-    src = "paste"
+_how = ["메모 한 건을 칸에 붙여넣고 ‘AI로 정리하기’를 누름. 붙여넣은 메모는 아래 목록에 쌓이고, "
+        "하나를 골라 원문과 요청 카드를 비교해 확인함.",
+        "메모 파일(.txt)을 여러 개 한꺼번에 올림. 파일 하나가 메모 한 건. ‘메모’ 열이 있는 CSV도 됨"
+        "(한 줄에 메모 하나). ‘AI로 모두 정리하기’ 뒤 표에서 하나씩 골라 확인함.",
+        "종이 메모·접수지를 사진 찍어 올림. 사진 속 글자를 자동으로 읽어 메모 칸에 채움. "
+        "읽은 글을 사진과 비교해 고친 뒤 ‘AI로 정리하기’를 누름."]
+# 선택지 옆 ? 에 마우스를 올리면 설명이 뜬다(2026-12-08 사용자 요청)
+st.markdown("<style>" + "".join(
+    f"div.st-key-memo_src [role='radiogroup'] > div:nth-child({i + 1}){{position:relative;overflow:visible;"
+    "display:inline-flex;flex-direction:row;align-items:center;}"
+    f"div.st-key-memo_src [role='radiogroup'] > div:nth-child({i + 1})::after{{content:'?';display:inline-flex;"
+    "align-items:center;justify-content:center;width:17px;height:17px;margin-left:6px;border-radius:50%;"
+    "background:#eef0f3;color:#5b6475;font-size:0.72rem;font-weight:700;cursor:help;}"
+    f"div.st-key-memo_src [role='radiogroup'] > div:nth-child({i + 1}):hover::before{{content:'{t}';"
+    "position:absolute;z-index:1000;left:0;top:130%;width:320px;background:#1f2937;color:#fff;"
+    "font-size:0.8rem;font-weight:400;line-height:1.5;padding:9px 11px;border-radius:8px;white-space:normal;}"
+    for i, t in enumerate(_how))
+    + ".mc-h {font-size:1rem;font-weight:700;color:#1f2a44;margin:6px 0 2px;}"
+    + ".mc-empty {font-size:0.85rem;color:#6b7280;border:1px dashed #d8dbe2;border-radius:8px;padding:12px 14px;}"
+    + "div.st-key-memo_paste textarea::placeholder {color:#9aa1ad;opacity:1;}"
+    + "</style>", unsafe_allow_html=True)
+src = st.radio("메모 넣는 방법", ["메모 붙여넣기", "메모 파일 올리기", "사진 업로드"], horizontal=True,
+               label_visibility="collapsed", key="memo_src")
+paste_mode = src != "메모 파일 올리기"          # 붙여넣기·사진은 같은 '넣은 메모' 목록에 쌓인다
+if "memo_pasted" not in st.session_state:
+    # 처음 열면 가상 예시 메모 몇 건을 목록에 넣어 둔다(평가용 정답 세트의 가상 메모).
+    _ex = {c["case_id"]: c["text"] for c in cases}
+    st.session_state["memo_pasted"] = [{"where": t, "text": _ex[cid]} for cid, t in
+                                       (("E01", "09:05"), ("H01", "09:32"), ("E06", "10:10"),
+                                        ("H06", "10:48"), ("E07", "11:20")) if cid in _ex]
+pasted = st.session_state["memo_pasted"]
+if src == "메모 붙여넣기":
+
+    def _add_paste():
+        """붙여넣은 글을 목록에 쌓고 칸을 비운다. 정리는 다음 화면 그리기에서 한다."""
+        t = (st.session_state.get("memo_paste") or "").strip()
+        if not t:
+            return
+        if all(m["text"] != t for m in pasted):
+            pasted.append({"where": dt.datetime.now().strftime("%H:%M"), "text": t})
+        st.session_state["memo_pick"] = llm.sha256(t)
+        st.session_state["memo_go"] = True
+        st.session_state["memo_paste"] = ""
+
+    st.text_area("상담 메모 (가상 내용만)", height=150, key="memo_paste", placeholder=_EXAMPLE)
+    _, _bc = st.columns([4, 1])
+    _bc.button("AI로 정리하기", type="primary", key="memo_one", on_click=_add_paste, width="stretch")
+    memos = list(reversed(pasted))          # 최근 것이 위
+elif src == "사진 업로드":
+    from app._photo_text import read_photo_text
+    photo = st.file_uploader("메모 사진 (.jpg · .png)", type=["jpg", "jpeg", "png"], key="memo_photo")
+    if photo is not None:
+        pkey = f"memo_photo_text|{llm.sha256(photo.name + str(photo.size))[:10]}"
+        if pkey not in st.session_state:
+            with st.spinner("사진 속 글자를 읽는 중…"):
+                got, why = read_photo_text(photo.getvalue())
+            st.session_state[pkey] = got or ""
+            st.session_state[pkey + "|why"] = why
+        pc1, pc2 = st.columns([1, 1.4], gap="medium")
+        pc1.image(photo, width="stretch")
+        with pc2:
+            if st.session_state.get(pkey + "|why"):
+                st.warning(st.session_state[pkey + "|why"])
+            st.text_area("사진에서 읽은 글 (고칠 수 있음)", height=220, key=pkey)
+
+            def _add_photo(k: str = pkey) -> None:
+                t = (st.session_state.get(k) or "").strip()
+                if not t:
+                    return
+                if all(m["text"] != t for m in pasted):
+                    pasted.append({"where": "사진 " + dt.datetime.now().strftime("%H:%M"), "text": t})
+                st.session_state["memo_pick"] = llm.sha256(t)
+                st.session_state["memo_go"] = True
+
+            st.button("AI로 정리하기", type="primary", key="memo_photo_go", on_click=_add_photo,
+                      width="stretch", disabled=not (st.session_state.get(pkey) or "").strip())
+    memos = list(reversed(pasted))
 else:
-    _how = ["메모 한 건을 칸에 붙여넣고 ‘AI로 정리하기’를 누름. 붙여넣은 메모는 아래 목록에 쌓이고, "
-            "하나를 골라 원문과 요청 카드를 비교해 확인함.",
-            "메모 파일(.txt)을 여러 개 한꺼번에 올림. 파일 하나가 메모 한 건. ‘메모’ 열이 있는 CSV도 됨"
-            "(한 줄에 메모 하나). ‘AI로 모두 정리하기’ 뒤 표에서 하나씩 골라 확인함.",
-            "종이 메모·접수지를 사진 찍어 올림. 사진 속 글자를 자동으로 읽어 메모 칸에 채움. "
-            "읽은 글을 사진과 비교해 고친 뒤 ‘AI로 정리하기’를 누름."]
-    # 선택지 옆 ? 에 마우스를 올리면 설명이 뜬다(2026-12-08 사용자 요청)
-    st.markdown("<style>" + "".join(
-        f"div.st-key-memo_src [role='radiogroup'] > div:nth-child({i + 1}){{position:relative;overflow:visible;"
-        "display:inline-flex;flex-direction:row;align-items:center;}"
-        f"div.st-key-memo_src [role='radiogroup'] > div:nth-child({i + 1})::after{{content:'?';display:inline-flex;"
-        "align-items:center;justify-content:center;width:17px;height:17px;margin-left:6px;border-radius:50%;"
-        "background:#eef0f3;color:#5b6475;font-size:0.72rem;font-weight:700;cursor:help;}"
-        f"div.st-key-memo_src [role='radiogroup'] > div:nth-child({i + 1}):hover::before{{content:'{t}';"
-        "position:absolute;z-index:1000;left:0;top:130%;width:320px;background:#1f2937;color:#fff;"
-        "font-size:0.8rem;font-weight:400;line-height:1.5;padding:9px 11px;border-radius:8px;white-space:normal;}"
-        for i, t in enumerate(_how))
-        + ".mc-h {font-size:1rem;font-weight:700;color:#1f2a44;margin:6px 0 2px;}"
-        + ".mc-empty {font-size:0.85rem;color:#6b7280;border:1px dashed #d8dbe2;border-radius:8px;padding:12px 14px;}"
-        + "div.st-key-memo_paste textarea::placeholder {color:#9aa1ad;opacity:1;}"
-        + "</style>", unsafe_allow_html=True)
-    src = st.radio("메모 넣는 방법", ["메모 붙여넣기", "메모 파일 올리기", "사진 업로드"], horizontal=True,
-                   label_visibility="collapsed", key="memo_src")
-    paste_mode = src != "메모 파일 올리기"          # 붙여넣기·사진은 같은 '넣은 메모' 목록에 쌓인다
-    if "memo_pasted" not in st.session_state:
-        # 처음 열면 가상 예시 메모 몇 건을 목록에 넣어 둔다(평가용 정답 세트의 가상 메모).
-        _ex = {c["case_id"]: c["text"] for c in cases}
-        st.session_state["memo_pasted"] = [{"where": t, "text": _ex[cid]} for cid, t in
-                                           (("E01", "09:05"), ("H01", "09:32"), ("E06", "10:10"),
-                                            ("H06", "10:48"), ("E07", "11:20")) if cid in _ex]
-    pasted = st.session_state["memo_pasted"]
-    if src == "메모 붙여넣기":
-
-        def _add_paste():
-            """붙여넣은 글을 목록에 쌓고 칸을 비운다. 정리는 다음 화면 그리기에서 한다."""
-            t = (st.session_state.get("memo_paste") or "").strip()
-            if not t:
-                return
-            if all(m["text"] != t for m in pasted):
-                pasted.append({"where": dt.datetime.now().strftime("%H:%M"), "text": t})
-            st.session_state["memo_pick"] = llm.sha256(t)
-            st.session_state["memo_go"] = True
-            st.session_state["memo_paste"] = ""
-
-        st.text_area("상담 메모 (가상 내용만)", height=150, key="memo_paste", placeholder=_EXAMPLE)
-        _, _bc = st.columns([4, 1])
-        _bc.button("AI로 정리하기", type="primary", key="memo_one", on_click=_add_paste, width="stretch")
-        memos = list(reversed(pasted))          # 최근 것이 위
-    elif src == "사진 업로드":
-        from app._photo_text import read_photo_text
-        photo = st.file_uploader("메모 사진 (.jpg · .png)", type=["jpg", "jpeg", "png"], key="memo_photo")
-        if photo is not None:
-            pkey = f"memo_photo_text|{llm.sha256(photo.name + str(photo.size))[:10]}"
-            if pkey not in st.session_state:
-                with st.spinner("사진 속 글자를 읽는 중…"):
-                    got, why = read_photo_text(photo.getvalue())
-                st.session_state[pkey] = got or ""
-                st.session_state[pkey + "|why"] = why
-            pc1, pc2 = st.columns([1, 1.4], gap="medium")
-            pc1.image(photo, width="stretch")
-            with pc2:
-                if st.session_state.get(pkey + "|why"):
-                    st.warning(st.session_state[pkey + "|why"])
-                st.text_area("사진에서 읽은 글 (고칠 수 있음)", height=220, key=pkey)
-
-                def _add_photo(k: str = pkey) -> None:
-                    t = (st.session_state.get(k) or "").strip()
-                    if not t:
-                        return
-                    if all(m["text"] != t for m in pasted):
-                        pasted.append({"where": "사진 " + dt.datetime.now().strftime("%H:%M"), "text": t})
-                    st.session_state["memo_pick"] = llm.sha256(t)
-                    st.session_state["memo_go"] = True
-
-                st.button("AI로 정리하기", type="primary", key="memo_photo_go", on_click=_add_photo,
-                          width="stretch", disabled=not (st.session_state.get(pkey) or "").strip())
-        memos = list(reversed(pasted))
-    else:
-        ups = st.file_uploader("메모 파일 (.txt · 여러 개 가능 · ‘메모’ 열이 있는 CSV도 가능)", type=["txt", "csv"],
-                               accept_multiple_files=True, key="memo_files")
-        for up in ups or []:
-            if up.name.lower().endswith(".csv"):
-                ms, err = _csv_memos(up)
-                if err:
-                    st.error(f"{up.name}: {err}")
-                    continue
-                memos += [{"where": up.name if len(ms) == 1 else f"{up.name} #{i + 1}", "text": m}
-                          for i, m in enumerate(ms)]
-            else:
-                t = _txt_memo(up)
-                if t is None:
-                    st.error(f"{up.name}: 글자를 읽지 못했습니다. UTF-8로 저장한 파일인지 확인해 주세요.")
-                elif t.strip():
-                    memos.append({"where": up.name, "text": t.strip()})
-
-    text = ""
-    if memos:
-        from store import Store
-        _store = Store()
-
-        def _state(t: str) -> str:
-            last = _store.card_review(llm.sha256(t))
-            if last is not None:
-                return last["action"]
-            return "정리됨" if _key(t) in results else "아직"
-
-        states = [_state(m["text"]) for m in memos]
-        tkey = f"memo_tbl|{int(paste_mode)}|{llm.sha256(''.join(m['text'] for m in memos))[:8]}"
-        # 보여 줄 메모: 표에서 고른 것 → 방금 붙여넣은 것 → 맨 위
-        _prev = ((st.session_state.get(tkey) or {}).get("selection") or {}).get("rows") or []
-        if _prev:
-            cur = _prev[0]
+    ups = st.file_uploader("메모 파일 (.txt · 여러 개 가능 · ‘메모’ 열이 있는 CSV도 가능)", type=["txt", "csv"],
+                           accept_multiple_files=True, key="memo_files")
+    for up in ups or []:
+        if up.name.lower().endswith(".csv"):
+            ms, err = _csv_memos(up)
+            if err:
+                st.error(f"{up.name}: {err}")
+                continue
+            memos += [{"where": up.name if len(ms) == 1 else f"{up.name} #{i + 1}", "text": m}
+                      for i, m in enumerate(ms)]
         else:
-            _pk = st.session_state.get("memo_pick")
-            cur = next((i for i, m in enumerate(memos) if llm.sha256(m["text"]) == _pk), 0) if paste_mode else 0
-        hc1, hc2 = st.columns([4, 1.2], vertical_alignment="bottom")
-        hc1.markdown(f"<div class='mc-h'>{'붙여넣은' if paste_mode else '올린'} 메모 {len(memos)}건</div>",
-                     unsafe_allow_html=True)
-        if not paste_mode:
-            if hc2.button("AI로 모두 정리하기", type="primary", width="stretch", key="memo_all",
-                          disabled=all(_key(m["text"]) in results for m in memos)):
-                with st.spinner("메모를 정리하는 중…"):
-                    for m in memos:
-                        if _key(m["text"]) not in results:
-                            _extract(m["text"], live=allow_live)
-                st.rerun()
-        tbl = pd.DataFrame([{"": "●" if i == cur else "", ("넣은 시각" if paste_mode else "파일"): m["where"],
-                             "메모 첫 줄": m["text"].splitlines()[0][:70], "상태": stt}
-                            for i, (m, stt) in enumerate(zip(memos, states))])
-        st.dataframe(tbl.style.map(lambda v: _STATE_CSS.get(v, ""), subset=["상태"]),
-                     hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row", key=tkey,
-                     column_config={"": st.column_config.TextColumn(width=30),
-                                    "상태": st.column_config.TextColumn(width="small")})
-        text = memos[cur]["text"]
-        where = memos[cur]["where"]
+            t = _txt_memo(up)
+            if t is None:
+                st.error(f"{up.name}: 글자를 읽지 못했습니다. UTF-8로 저장한 파일인지 확인해 주세요.")
+            elif t.strip():
+                memos.append({"where": up.name, "text": t.strip()})
+
+text = ""
+if memos:
+    from store import Store
+    _store = Store()
+
+    def _state(t: str) -> str:
+        last = _store.card_review(llm.sha256(t))
+        if last is not None:
+            return last["action"]
+        return "정리됨" if _key(t) in results else "아직"
+
+    states = [_state(m["text"]) for m in memos]
+    tkey = f"memo_tbl|{int(paste_mode)}|{llm.sha256(''.join(m['text'] for m in memos))[:8]}"
+    # 보여 줄 메모: 표에서 고른 것 → 방금 붙여넣은 것 → 맨 위
+    _prev = ((st.session_state.get(tkey) or {}).get("selection") or {}).get("rows") or []
+    if _prev:
+        cur = _prev[0]
     else:
-        st.markdown(f"<div class='mc-h'>{'붙여넣은' if paste_mode else '올린'} 메모 0건</div>"
-                    "<div class='mc-empty'>아직 없음</div>", unsafe_allow_html=True)
-    # 붙여넣은 글이 평가용 정답 세트 메모와 같으면 그 사례로 다룬다(카드 번호·정답 비교 유지).
-    case = next((c for c in cases if c["text"].strip() == text.strip()), None) if text.strip() else None
+        _pk = st.session_state.get("memo_pick")
+        cur = next((i for i, m in enumerate(memos) if llm.sha256(m["text"]) == _pk), 0) if paste_mode else 0
+    hc1, hc2 = st.columns([4, 1.2], vertical_alignment="bottom")
+    hc1.markdown(f"<div class='mc-h'>{'붙여넣은' if paste_mode else '올린'} 메모 {len(memos)}건</div>",
+                 unsafe_allow_html=True)
+    if not paste_mode:
+        if hc2.button("AI로 모두 정리하기", type="primary", width="stretch", key="memo_all",
+                      disabled=all(_key(m["text"]) in results for m in memos)):
+            with st.spinner("메모를 정리하는 중…"):
+                for m in memos:
+                    if _key(m["text"]) not in results:
+                        _extract(m["text"], live=allow_live)
+            st.rerun()
+    tbl = pd.DataFrame([{"": "●" if i == cur else "", ("넣은 시각" if paste_mode else "파일"): m["where"],
+                         "메모 첫 줄": m["text"].splitlines()[0][:70], "상태": stt}
+                        for i, (m, stt) in enumerate(zip(memos, states))])
+    st.dataframe(tbl.style.map(lambda v: _STATE_CSS.get(v, ""), subset=["상태"]),
+                 hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row", key=tkey,
+                 column_config={"": st.column_config.TextColumn(width=30),
+                                "상태": st.column_config.TextColumn(width="small")})
+    text = memos[cur]["text"]
+    where = memos[cur]["where"]
+else:
+    st.markdown(f"<div class='mc-h'>{'붙여넣은' if paste_mode else '올린'} 메모 0건</div>"
+                "<div class='mc-empty'>아직 없음</div>", unsafe_allow_html=True)
+# 붙여넣은 글이 평가용 정답 세트 메모와 같으면 그 사례로 다룬다(카드 번호·정답 비교 유지).
+case = next((c for c in cases if c["text"].strip() == text.strip()), None) if text.strip() else None
 
 def _card_list_block() -> None:
     """상담 메모에서 '확인 완료'해 카드 목록(배정 요청)에 들어간 요청. 저장소에서 읽어 새로고침해도 남는다."""
@@ -361,25 +342,16 @@ def _card_list_block() -> None:
 
 
 if not text.strip():
-    if not FIELD:
-        _card_list_block()
-    if FIELD:
-        st.info("메모를 붙여넣고 **정리하기**를 누르면, 배정에 필요한 칸으로 나눠 보여 줍니다. "
-                "처음이면 위의 ‘연습’ 메모부터 눌러 보세요. 메모가 없으면 ‘요청 접수’ 양식이 더 빠릅니다.")
+    _card_list_block()
     st.stop()
 
 key = _key(text)
 if key not in results:
-    if FIELD:
-        if case is None and not st.button("정리하기", type="primary"):
-            st.stop()
-        _extract(text)
-    else:
-        if not st.session_state.pop("memo_go", False) and \
-                not st.button("이 메모 AI로 정리하기", type="primary", key="memo_this"):
-            st.stop()
-        with st.spinner("메모를 정리하는 중…"):
-            _extract(text, live=allow_live)
+    if not st.session_state.pop("memo_go", False) and \
+            not st.button("이 메모 AI로 정리하기", type="primary", key="memo_this"):
+        st.stop()
+    with st.spinner("메모를 정리하는 중…"):
+        _extract(text, live=allow_live)
 res = results[key]
 if st.session_state.get(f"fallback|{key}"):
     st.caption("이 메모는 미리 저장된 AI 결과가 없어 **규칙으로 정리**했습니다(모의). "
@@ -675,10 +647,9 @@ if last is not None:
                                         "처리자": h["reviewer"], "사유": h["reason"]} for h in hist]),
                          hide_index=True, width="stretch")
     _ops = store.review_ops_summary()
-    if _ops["cards"] and not FIELD:
+    if _ops["cards"]:
         st.caption(f"검토 조작 수(사용성 기록): 확인 완료한 요청 {_ops['cards']}건, 1건당 평균 {_ops['avg']}회"
                    f"(최대 {_ops['max']}회). 고친 값·확인 체크·병원 고르기·접수 단추 누른 횟수를 셉니다.")
 
 
-if not FIELD:
-    _card_list_block()
+_card_list_block()

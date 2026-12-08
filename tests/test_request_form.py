@@ -162,23 +162,27 @@ def test_api_search_failure_is_shown_not_hidden(_temp_store, monkeypatch):
     assert any("제때 응답하지" in e.value for e in at.error)
 
 
-def test_field_mode_memo_screen_is_simple(_temp_store):
+def test_field_mode_memo_screen_is_same_as_full(_temp_store, monkeypatch):
+    """2026-12-08: 현장 체험(field) 계정도 붙여넣기·파일·사진 업로드가 있는 같은 상담 메모 화면을 쓴다.
+    (예전에는 field 에서 '붙여넣기 + 연습 3개'만 보이고 사진 올리기가 없어, 본 링크에서 사진을 못 올렸다.)"""
+    import adapters.llm as llm
+    monkeypatch.setattr(llm, "load_config", lambda *a, **k: None)   # 테스트에서 외부 AI를 부르지 않는다
     from streamlit.testing.v1 import AppTest
     at = AppTest.from_file(str(ROOT / "app" / "request_cards.py"), default_timeout=120)
     at.session_state["auth_mode"] = "field"
     at.session_state["auth_user"] = "복지사A"
     at.run()
     assert not at.exception, [e.message for e in at.exception]
-    assert not at.sidebar.radio                                   # 정리 방식 고르기 숨김
-    assert not at.selectbox                                       # 예시 40개 목록 없음
-    assert at.radio[0].options == ["붙여넣기", "연습 ① 병원동행 메모", "연습 ② 가사지원 메모", "연습 ③ 시간이 빠진 메모"]
-    # 새 메모: '정리하기'를 눌러야 정리하고, 저장된 AI 결과가 없으면 규칙 정리로 바꾼 것을 밝힌다
-    at.text_area[0].input("[상담 메모] 접수 2026-11-10 10:00\n대상자 B0001 어르신 가사지원 요청.").run()
-    _btn(at, "정리하기").click().run()
+    assert at.radio(key="memo_src").options == ["메모 붙여넣기", "메모 파일 올리기", "사진 업로드"]
+    at.radio(key="memo_src").set_value("사진 업로드").run()
+    assert not at.exception, [e.message for e in at.exception]
+    at.radio(key="memo_src").set_value("메모 붙여넣기").run()
+    # 새 메모: AI 연결이 없으면 규칙 정리로 바꾼 것을 밝히고, 처리자는 로그인 이름으로 채운다
+    at.text_area(key="memo_paste").input("[상담 메모] 접수 2026-11-10 10:00\n대상자 B0001 어르신 가사지원 요청.").run()
+    _btn(at, "AI로 정리하기").click().run()
     assert not at.exception, [e.message for e in at.exception]
     assert any("규칙으로 정리" in c.value for c in at.caption)
     assert next(t for t in at.text_input if t.label == "처리자").value == "복지사A"
-    assert not any("정확한가" in s.value for s in at.subheader)  # 평가 표 숨김
 
 
 def test_hospital_search_parses_and_drops_rows_without_coords():
