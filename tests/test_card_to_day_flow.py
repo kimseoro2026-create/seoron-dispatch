@@ -25,12 +25,9 @@ def test_confirm_card_puts_request_in_store(_temp_store):
 
     at = AppTest.from_file(str(ROOT / "app" / "request_cards.py"), default_timeout=120)
     at.run()
-    radio = at.sidebar.radio[0]
-    rules = next(i for i, o in enumerate(radio.options) if "규칙" in o)
-    radio.set_value(radio.options[rules] if isinstance(radio.value, str) else rules).run()
     _paste_case(at, "E01")                                   # 예시 메모(E01 · 표준 메모)를 붙여넣기
     next(t for t in at.text_input if t.label == "처리자").input("테스트 담당자").run()
-    next(b for b in at.button if b.label == "처리 적용").click().run()
+    next(b for b in at.button if b.label == "이대로 접수하기").click().run()
     assert not at.exception, [e.message for e in at.exception]
     from store import Store
     cards = Store(_temp_store).ready_requests()
@@ -45,9 +42,6 @@ def test_confirm_card_puts_request_in_store(_temp_store):
     # 새로고침(새 세션) 뒤에도 처리 기록이 보인다
     at2 = AppTest.from_file(str(ROOT / "app" / "request_cards.py"), default_timeout=120)
     at2.run()
-    radio = at2.sidebar.radio[0]
-    rules = next(i for i, o in enumerate(radio.options) if "규칙" in o)
-    radio.set_value(radio.options[rules] if isinstance(radio.value, str) else rules).run()
     _paste_case(at2, "E01")
     assert any("확인 완료" in m.value for m in at2.success)
 
@@ -66,9 +60,8 @@ def test_day_page_includes_confirmed_card(_temp_store):
     Store(_temp_store).save_card_review("k", card_id=case["case_id"], text_hash="h", extracted={}, final=final,
                                         action="확인 완료", reason="", reviewer="테스트", request=req)
     at.run()
-    at.sidebar.selectbox[0].set_value(req["service_date"]).run()
+    at.selectbox(key="dc_date").set_value(req["service_date"]).run()
     assert not at.exception, [e.message for e in at.exception]
-    assert any("직접 넣은 요청 1건" in m.value for m in at.markdown)
-    # 세 방식 모두 검증기를 거친다(위반이 있으면 화면에 오류 문구가 뜬다)
-    assert any("위반 0건" in m.value for m in at.markdown) or any("위반 0건" in s.value for s in at.success) \
-        or any("위반 0건" in c.value for c in at.caption)
+    from tests._day_helpers import frame, kpis
+    assert (frame(at, "직접 넣은 요청")["직접 넣은 요청"] == "예").sum() == 1
+    assert kpis(at)["규칙 위반"][0] == 0                   # 별도 검증기로 다시 검사한 위반 수

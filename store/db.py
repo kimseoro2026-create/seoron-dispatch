@@ -40,10 +40,12 @@ SCHEMA_VERSION = 1
 
 # 카드 처리 → 요청 상태 (PRD 7장)
 CARD_ACTION_STATUS = {"확인 완료": "ready", "보류": "needs_review", "취소": "cancelled"}
-# 못 맡은 요청의 처리 결정(2026-12-03). AI 는 정하지 않는다. 담당자가 고르고 기록만 남긴다.
-# '보류'는 아직 결정하지 않은 것으로 센다(먼저 볼 것에 계속 보인다).
-UNASSIGNED_DECISIONS = ("시간 조정 요청", "다른 날로 옮김", "다른 기관·가족 연계", "근무 변경으로 해결", "보류")
-UNASSIGNED_OPEN = ("보류",)
+# 못 맡은 요청의 처리 결정(2026-12-03, 2026-12-08 이름 바꿈). AI 는 정하지 않는다. 담당자가 고르고 기록만 남긴다.
+# 화면에서 고르는 것은 UNASSIGNED_DECISIONS. 예전 이름(UNASSIGNED_LEGACY)도 이미 남은 기록이 있어 계속 받는다.
+# '대기'·'보류'는 아직 해결되지 않은 것으로 센다(오늘의 현황 '놓치고 있는 일'에 계속 보인다).
+UNASSIGNED_DECISIONS = ("보호자에게 연락", "연계 기관에 연락", "다른 날로 옮김", "대기")
+UNASSIGNED_LEGACY = ("시간 조정 요청", "다른 기관·가족 연계", "근무 변경으로 해결", "보류")
+UNASSIGNED_OPEN = ("대기", "보류")
 # 배정 조건 비교에서 뺄 필드: 확인할 때마다 바뀌지만 배정 조건은 아니다
 _NOT_CONDITION = {"requested_at"}
 
@@ -1265,7 +1267,7 @@ class Store:
     def set_unassigned_decision(self, service_date: str, request_id: str, decision: str | None, *,
                                 actor: str, memo: str = "") -> None:
         """못 맡은 요청을 어떻게 처리할지 담당자 결정을 남긴다. decision=None 이면 결정을 지운다. 모든 변경은 감사 기록."""
-        if decision is not None and decision not in UNASSIGNED_DECISIONS:
+        if decision is not None and decision not in UNASSIGNED_DECISIONS + UNASSIGNED_LEGACY:
             raise ValueError(f"알 수 없는 처리 결정: {decision}")
         if not actor.strip():
             raise ValueError("처리자가 필요합니다")
@@ -1291,6 +1293,21 @@ class Store:
             con.close()
         return {r["request_id"]: {"decision": r["decision"], "memo": r["memo"], "actor": r["actor"],
                                   "updated_at": r["updated_at"]} for r in rows}
+
+    def decision_log(self, limit: int = 5000) -> list[dict]:
+        """못 맡은 요청 처리 결정의 모든 기록, 최근 것부터(감사 기록에서 읽음 · 마지막 결정만 남는 표와 다름)."""
+        con = self._connect()
+        try:
+            rows = con.execute("SELECT * FROM audit_logs WHERE action='unassigned:decision' ORDER BY id DESC LIMIT ?",
+                               (limit,)).fetchall()
+        finally:
+            con.close()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["detail"] = json.loads(d.pop("detail_json"))
+            out.append(d)
+        return out
 
     # ── 감사 기록 ──────────────────────────────────────────────────────────
     def audit_by(self, actor: str, limit: int = 300) -> list[dict]:

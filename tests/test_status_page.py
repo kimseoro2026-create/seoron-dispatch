@@ -3,6 +3,8 @@ from pathlib import Path
 
 import pytest
 
+from tests._day_helpers import approve_all
+
 ROOT = Path(__file__).resolve().parent.parent
 pytestmark = pytest.mark.skipif(not (ROOT / "data" / "processed" / "requests.csv").exists(),
                                 reason="생성 데이터 없음")
@@ -30,9 +32,8 @@ def test_status_flow(_temp_store):
     # 하루 배정 비교에서 같은 날짜 계산 + 모두 수락 → 승인
     day = AppTest.from_file(str(ROOT / "app" / "day_compare.py"), default_timeout=180)
     day.run()
-    day.sidebar.selectbox[0].set_value(date).run()
-    next(b for b in day.button if b.label == "모두 수락으로 채우기").click().run()
-    next(b for b in day.button if b.label == "승인 적용").click().run()
+    day.selectbox(key="dc_date").set_value(date).run()
+    approve_all(day)
     assert not day.exception, [e.message for e in day.exception]
 
     st_page.run()

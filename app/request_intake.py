@@ -1,4 +1,4 @@
-"""돌봄 요청 — 요청 목록(먼저) · 요청 접수(양식) · 상담 메모를 한 메뉴로 묶는다(2026-12-08 이름·순서 바꿈, CSV 자료 불러오기 탭은 뺌)."""
+"""돌봄 요청 — 요청 목록(먼저) · 상담 메모 · 요청 접수(양식, 맨 뒤)를 한 메뉴로 묶는다(2026-12-08 이름·순서 바꿈, CSV 자료 불러오기 탭은 뺌)."""
 from __future__ import annotations
 
 import sys
@@ -18,5 +18,5 @@ if _to:
     st.session_state["intake_view"] = _to
 
 combined("돌봄 요청", "",
-         {"요청 목록": "request_list.py", "요청 접수": "request_form.py", "상담 메모 붙여넣기": "request_cards.py"},
+         {"요청 목록": "request_list.py", "상담 메모 붙여넣기": "request_cards.py", "요청 접수": "request_form.py"},
          key="intake_view")

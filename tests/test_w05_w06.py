@@ -93,14 +93,15 @@ def test_day_screen_locks_confirmed_after_approval(_temp_store):
     from streamlit.testing.v1 import AppTest
     day = AppTest.from_file(str(ROOT / "app" / "day_compare.py"), default_timeout=180)
     day.run()
-    day.sidebar.selectbox[0].set_value(DATE).run()
-    _btn(day, "모두 수락으로 채우기").click().run()
-    _btn(day, "승인 적용").click().run()
+    day.selectbox(key="dc_date").set_value(DATE).run()
+    from tests._day_helpers import approve_all
+    approve_all(day)
     conf = {c["request_id"]: (c["worker_id"], c["arrive_min"]) for c in Store(_temp_store).confirmed(DATE)}
     assert conf
+    day.session_state["dm_tab"] = "매칭하기"
     day.run()   # 다시 계산: 확정이 잠금으로 들어간다
     assert not day.exception, [e.message for e in day.exception]
-    assert any("잠금" in m.value for m in day.info)
+    assert any("잠가 두고" in m.value for m in day.markdown)   # 초록 확인 줄(12/08 4탭 개편)
     from planner.data import load_day
     from planner.locked import plan_with_locks
     s = Store(_temp_store)
@@ -115,14 +116,15 @@ def test_day_screen_locks_confirmed_after_approval(_temp_store):
 def test_request_scope_and_period_run(_temp_store):
     from streamlit.testing.v1 import AppTest
     day = AppTest.from_file(str(ROOT / "app" / "day_compare.py"), default_timeout=300)
+    day.session_state["dm_tab"] = "매칭하기"   # 첫 탭은 '매칭 결과'(12/08)
     day.run()
-    day.sidebar.selectbox[0].set_value(DATE).run()
-    next(r for r in day.sidebar.radio if r.label == "서비스").set_value("가사지원만").run()
+    day.selectbox(key="dc_date").set_value(DATE).run()
+    day.radio(key=f"scope_{DATE}").set_value("가사지원만").run()      # '매칭 조건' 안의 서비스 고르기
     assert not day.exception, [e.message for e in day.exception]
-    assert any("이번 계산에서 뺐습니다" in m.value for m in day.info)
+    assert any("이번 매칭에서 뺌" in m.value for m in day.info)
     next(m for m in day.multiselect if m.label == "날짜(최대 5일)").set_value(["2026-11-03", "2026-11-04"]).run()
     next(s for s in day.selectbox if s.label == "방식" and s.key == "period_algo").set_value("근거리").run()
-    _btn(day, "기간 계산").click().run()
+    _btn(day, "기간 매칭").click().run()
     assert not day.exception, [e.message for e in day.exception]
     table = next(df.value for df in day.dataframe if "실행 ID" in getattr(df.value, "columns", []))
     assert list(table["날짜"]) == ["2026-11-03", "2026-11-04"] and set(table["규칙 위반(건)"]) == {0}

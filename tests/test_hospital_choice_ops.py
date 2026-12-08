@@ -35,21 +35,18 @@ def test_screen_choose_hospital_then_confirm_records_ops(_temp_store):
 
     at = AppTest.from_file(str(ROOT / "app" / "request_cards.py"), default_timeout=120)
     at.run()
-    radio = at.sidebar.radio[0]
-    rules = next(i for i, o in enumerate(radio.options) if "규칙" in o)
-    radio.set_value(radio.options[rules] if isinstance(radio.value, str) else rules).run()
     at.text_area[0].input(next(c for c in json.loads((ROOT / "fixtures/request_cards/cases.json")
                                                        .read_text(encoding="utf-8"))["cases"]
                                if c["case_id"] == "E15")["text"]).run()
     next(b for b in at.button if b.label == "AI로 정리하기").click().run()
     hosp = next(s for s in at.selectbox if s.label.startswith("같은 이름의 병원이"))
     next(t for t in at.text_input if t.label == "처리자").input("테스트").run()
-    next(b for b in at.button if b.label == "처리 적용").click().run()          # 고르기 전 → 막힘
+    next(b for b in at.button if b.label == "이대로 접수하기").click().run()          # 고르기 전 → 막힘
     assert any("골라 주세요" in e.value for e in at.error)
     hosp = next(s for s in at.selectbox if s.label.startswith("같은 이름의 병원이"))
     pick = hospital_candidates(_e15()["hospital_name"], DATA)[1]["hospital_id"]
     hosp.set_value(pick).run()
-    next(b for b in at.button if b.label == "처리 적용").click().run()
+    next(b for b in at.button if b.label == "이대로 접수하기").click().run()
     assert not at.exception, [e.message for e in at.exception]
     s = Store(_temp_store)
     req = s.ready_requests()[0]

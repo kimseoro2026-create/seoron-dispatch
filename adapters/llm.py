@@ -99,7 +99,31 @@ def _log(entry: dict, log_path: Path | None) -> None:
         f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 
-def _call_messages(cfg: LLMConfig, system: str, user: str, max_tokens: int, temperature: float) -> dict:
+def _image_media_type(data: bytes) -> str:
+    """사진 앞부분으로 형식을 알아낸다. 모르는 형식은 LLMError(추측해 보내지 않는다)."""
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if data[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    raise LLMError("지원하지 않는 사진 형식(jpg·png·gif·webp만)")
+
+
+def _user_content(user: str, images: list[bytes] | None):
+    """사진이 없으면 글 그대로, 있으면 사진 블록들 뒤에 글 블록을 붙인다(Messages 형식)."""
+    if not images:
+        return user
+    import base64
+    blocks = [{"type": "image", "source": {"type": "base64", "media_type": _image_media_type(b),
+                                           "data": base64.b64encode(b).decode("ascii")}} for b in images]
+    return blocks + [{"type": "text", "text": user}]
+
+
+def _call_messages(cfg: LLMConfig, system: str, user: str, max_tokens: int, temperature: float,
+                   images: list[bytes] | None = None) -> dict:
     """Anthropic Messages 형식 호출 1회. 재시도할 오류는 (True, 메시지)로 구분해 올린다."""
     import requests
 
@@ -116,7 +140,7 @@ def _call_messages(cfg: LLMConfig, system: str, user: str, max_tokens: int, temp
                 "max_tokens": max_tokens,
                 "temperature": temperature,
                 "system": system,
-                "messages": [{"role": "user", "content": user}],
+                "messages": [{"role": "user", "content": _user_content(user, images)}],
             },
             timeout=cfg.timeout_s,
         )
@@ -142,18 +166,22 @@ class _Retryable(Exception):
 def complete(system: str, user: str, *, prompt_version: str, config: LLMConfig | None = None,
              max_tokens: int = 2000, temperature: float = 0.0, use_cache: bool = True,
              cache_dir: Path = DEFAULT_CACHE_DIR, log_path: Path | None = DEFAULT_LOG_PATH,
-             purpose: str = "", model: str | None = None) -> LLMResult:
+             purpose: str = "", model: str | None = None, images: list[bytes] | None = None) -> LLMResult:
     """LLM 한 번 호출(또는 저장 결과 재사용). 실패하면 LLMError.
 
     model 을 주면 설정 모델 대신 그 모델을 쓴다(키 없이 저장 결과만 찾을 때도 쓴다).
+    images 를 주면 사진(바이트)도 함께 보낸다. 저장 열쇠·입력 해시에는 사진 해시가 들어간다(사진 원본은 남기지 않음).
     """
     cfg = config or load_config(model=model)
     if cfg is not None and model and cfg.model != model:
         from dataclasses import replace
         cfg = replace(cfg, model=model)
     model = model or (cfg.model if cfg else os.getenv("LLM_MODEL", ""))
-    key = cache_key(model, prompt_version, system, user)
-    input_hash = sha256(user)
+    keyed = user
+    if images:
+        keyed = user + "\n[images:" + ",".join(hashlib.sha256(b).hexdigest() for b in images) + "]"
+    key = cache_key(model, prompt_version, system, keyed)
+    input_hash = sha256(keyed)
 
     if use_cache and model:
         hit = read_cache(key, cache_dir)
@@ -169,7 +197,7 @@ def complete(system: str, user: str, *, prompt_version: str, config: LLMConfig |
     data: dict | None = None
     for attempt in range(cfg.max_retries + 1):
         try:
-            data = _call_messages(cfg, system, user, max_tokens, temperature)
+            data = _call_messages(cfg, system, user, max_tokens, temperature, images)
             err = None
             break
         except _Retryable as e:

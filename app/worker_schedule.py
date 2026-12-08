@@ -67,7 +67,7 @@ wid = c2.selectbox("인력", worker_ids, index=worker_ids.index(busy[0]) if busy
 
 jobs = sorted((c for c in store.confirmed(date) if c["worker_id"] == wid), key=lambda c: c["arrive_min"])
 if not jobs:
-    st.info(f"{date}에 {worker_label(wid, _wnames)}의 확정 일정이 없습니다. '배정·승인'에서 승인하면 여기에 보입니다.")
+    st.info(f"{date}에 {worker_label(wid, _wnames)}의 확정 일정이 없습니다. '매칭|돌봄·배정'에서 승인하면 여기에 보입니다.")
     st.stop()
 
 from planner.baseline import _occupancy  # noqa: E402

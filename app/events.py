@@ -69,7 +69,7 @@ version = store.schedule_version(date)
 
 st.subheader(f"{date} 확정 일정")
 if not confirmed:
-    st.info("이 날짜에 확정된 일정이 없습니다. '배정·승인'에서 승인한 뒤 사용하세요. "
+    st.info("이 날짜에 확정된 일정이 없습니다. '매칭|돌봄·배정'에서 승인한 뒤 사용하세요. "
             "확정되지 않은 요청의 취소는 지금도 등록할 수 있습니다.")
 else:
     st.caption(f"확정 {len(confirmed)}건 · 인력 {len({c['worker_id'] for c in confirmed})}명 · 일정 버전 {version}")
@@ -182,4 +182,4 @@ else:
         "기록 시각": e["received_at"][:16].replace("T", " "),
     } for e in evs]), hide_index=True, width="stretch")
 st.caption("같은 이벤트를 다시 적용하면 한 번만 반영됩니다. 30일 동안 취소·지연이 생기는 상황의 효과는 "
-           "'배정·승인' 아래 '취소·지연이 생겼을 때(30일 재생 실험)'에서 봅니다.")
+           "'매칭|돌봄·배정' 아래 '취소·지연이 생겼을 때(30일 재생 실험)'에서 봅니다.")
