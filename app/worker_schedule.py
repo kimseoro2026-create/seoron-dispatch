@@ -15,6 +15,7 @@ if str(ROOT) not in sys.path:
 import pandas as pd
 import streamlit as st
 
+from app._ui import no_strike  # noqa: E402
 from store import Store
 
 DATA = ROOT / "data" / "processed"
@@ -73,8 +74,8 @@ inst = load_day(DATA, date, **store.day_inputs(date))
 by_id = {r["request_id"]: r for r in inst.requests}
 worker = next((w for w in inst.workers if w["worker_id"] == wid), None)
 if worker is not None:
-    st.markdown(f"**근무** {_hhmm(worker['shift_start_min'])}~{_hhmm(worker['shift_end_min'])} · "
-                f"**휴게** {break_label(worker)}")
+    st.markdown(no_strike(f"**근무** {_hhmm(worker['shift_start_min'])}~{_hhmm(worker['shift_end_min'])} · "
+                          f"**휴게** {break_label(worker)}"))
 rows, missing = [], []
 for j in jobs:
     r = by_id.get(j["request_id"])

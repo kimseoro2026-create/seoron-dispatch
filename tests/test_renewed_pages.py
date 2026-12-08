@@ -24,6 +24,17 @@ def test_effect_summary_renders_from_experiment_files():
     files = latest_real_files(ROOT / "data" / "experiments").values()
     if any(p.name.split("-")[-2] < "20261202" for p in files):
         assert any("예전 기준" in w.value for w in at.warning)
+    # 2026-12-08: 시간 범위의 ~ 두 개가 취소선으로 보였다 → 화면 글의 ~ 는 모두 \~ 여야 한다
+    import re
+    texts = [c.value for c in at.caption] + [m.value for m in at.markdown]
+    assert not [t for t in texts if re.search(r"(?<!\\)~", t)]
+
+
+def test_no_strike_escapes_tilde_once():
+    from app._ui import no_strike
+    assert no_strike("09~18시 · 12~14시") == "09\\~18시 · 12\\~14시"
+    assert no_strike("이미 12\\~14시") == "이미 12\\~14시"
+    assert no_strike("물결 없음") == "물결 없음"
 
 
 @pytest.mark.parametrize("page,second", [("request_intake.py", "CSV 자료 불러오기"), ("people.py", "한 사람 일정 보기")])

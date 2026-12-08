@@ -18,6 +18,7 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
+from app._ui import no_strike
 from simulator.real_summary import effect_view, latest_real_files, summarize_real
 
 EXP = ROOT / "data" / "experiments"
@@ -77,10 +78,11 @@ elif [p for p in files.values()
                "인력 근무를 전일·오전·오후 근무자로 나누고(주 15시간은 휴게 제외), 종일 휴게를 1시간으로 바꿨습니다. "
                "실험을 다시 계산하기 전까지는 참고로만 보세요.")
 else:
-    st.caption("조건(2026-12-08 기관 확인): 인력 20명·이용 어르신 80명(1명당 4명). 전일 근무자(병원동행 가능)는 "
-               "종일 09~18시(휴게 1시간) 하루 + 09~16:30 하루, 오전 근무자는 09~13시 4일, 오후 근무자는 13~18시 3일 — "
-               "휴게 제외 주 15시간 이하. 4시간 이상 근무 시 휴게 30분(12~14시 안, 병원 체류 중에 쉬어도 됨). "
-               "어르신 한 달 가사지원 32시간·병원동행 12시간 한도.")
+    st.caption(no_strike(
+        "조건(2026-12-08 기관 확인): 인력 20명·이용 어르신 80명(1명당 4명). 전일 근무자(병원동행 가능)는 "
+        "종일 09~18시(휴게 1시간) 하루 + 09~16:30 하루, 오전 근무자는 09~13시 4일, 오후 근무자는 13~18시 3일 — "
+        "휴게 제외 주 15시간 이하. 4시간 이상 근무 시 휴게 30분(12~14시 안, 병원 체류 중에 쉬어도 됨). "
+        "어르신 한 달 가사지원 32시간·병원동행 12시간 한도."))
 
 if not have:
     st.warning("실제 조건 실험 결과가 없습니다. `python -m tools.run_m2_experiments real_base_r0.9 real_brk2_r0.9` 를 실행하세요.")
@@ -97,7 +99,7 @@ rho = c1.segmented_control("인력이 얼마나 바쁜 날", [r for r in BUSY if
                            help="부하율 여유 0.6 · 바쁨 0.9 · 매우 바쁨 1.1. 인력이 쓸 수 있는 시간 중 요청이 차지하는 비율입니다.") or "0.9"
 brk_opts = [k for k in BREAK if (k, rho) in files]
 brk = c2.segmented_control("휴게 운영", brk_opts, default=brk_opts[-1], format_func=BREAK.get, key="eff_brk",
-                           help="근무 규정(휴게 12~14시 중 30분) 안의 운영입니다. 유급시간은 같습니다. '12~14시 중 30분'은 배정 화면과 같이 엔진이 인력마다 휴게 시각을 고릅니다.") or brk_opts[-1]
+                           help=no_strike("근무 규정(휴게 12~14시 중 30분) 안의 운영입니다. 유급시간은 같습니다. '12~14시 중 30분'은 배정 화면과 같이 엔진이 인력마다 휴게 시각을 고릅니다.")) or brk_opts[-1]
 
 base_df = _read(str(files[("base", rho)]))
 chosen_df = base_df if brk == "base" else _read(str(files[(brk, rho)]))
@@ -113,7 +115,7 @@ m3.metric("추가 인건비", "0원", help="인력 수와 근무시간은 그대
 m4.metric("규칙 위반", f"{v['violations']}건", help=f"이 화면의 계산 {v['n_runs']:,}번 모두 독립 검증기로 다시 검사했습니다.")
 
 if brk != "base":
-    st.info(f"**나눠 보기** — 지금 방식 {v['now']:.1f}명 → 휴게 운영을 '{BREAK[brk]}'로 바꾼 효과 "
+    st.info(f"**나눠 보기** — 지금 방식 {v['now']:.1f}명 → 휴게 운영을 '{no_strike(BREAK[brk])}'로 바꾼 효과 "
             f"**{v['rule_gain']:+.1f}명**(신청순끼리) → AI 배정 효과 **{v['ai_gain']:+.1f}명**(같은 휴게 운영끼리) "
             f"→ {v['means']['optimize']:.1f}명. 합계 {v['gain']:+.1f}명 중 휴게 운영 몫이 AI 몫보다 크면, "
             "늘어난 어르신은 주로 휴게 규칙 덕분입니다.")
@@ -186,7 +188,7 @@ st.divider()
 st.subheader("이 결과의 한계")
 st.markdown(
     f"- **병원동행은 하루 {v['escort_requests']:.1f}건 중 {v['escort_assigned']:.1f}건만 배정됩니다**(AI 최적화, 위 조건). "
-    "2.5\~4시간 걸리는 동행이 12\~14시 휴게와 겹치고, 8시대 픽업은 9시 출근이라 맡을 수 없습니다. "
+    "2.5\\~4시간 걸리는 동행이 12\\~14시 휴게와 겹치고, 8시대 픽업은 9시 출근이라 맡을 수 없습니다. "
     "늘리려면 동행 날 휴게·출근 시각·동행 전담 운영을 기관이 정해야 합니다.\n"
     "- 어르신·요청·시간창·서비스 시간은 가상입니다. 인력의 대중교통 이동은 보정 모형(estimate)입니다.\n"
     "- AI 최적화는 근거리 해를 10초 동안 개선하는 방식이며, 최적임을 증명하지 않습니다.\n"

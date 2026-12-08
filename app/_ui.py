@@ -94,6 +94,15 @@ def page_css() -> None:
     st.markdown(f"<style>{rules}</style>", unsafe_allow_html=True)
 
 
+def no_strike(text: str) -> str:
+    """마크다운이 ~ 두 개 사이를 취소선으로 읽지 않게 ~ 를 \\~ 로 바꾼다(이미 바꾼 것은 그대로)."""
+    out, prev = [], ""
+    for ch in text:
+        out.append("\\~" if ch == "~" and prev != "\\" else ch)
+        prev = ch
+    return "".join(out)
+
+
 def info_strip(items: list[tuple[str, str]]) -> None:
     """[(이름, 값)] → 한 줄 기준 정보."""
     cells = "".join(f"<div><div class='k'>{html.escape(k)}</div><div class='v'>{html.escape(v)}</div></div>"
