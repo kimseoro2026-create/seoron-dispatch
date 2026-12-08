@@ -1,7 +1,8 @@
 """돌봄 요청 › 요청 목록 (2026-12-08 사용자 요청)
 
-- 위: 오늘 들어온 요청 · 동탄 자동 접수 · 수동 접수(어떻게 들어왔는지) · 자료 확인 필요 건수(모두 계산값)
-- 왼쪽: 요청 목록. 보기(오늘 들어온 요청 / 전체 / 자료 확인 필요) · 경로(모든 경로 / 자동 / 수동) · 정렬
+- 위: 오늘 들어온 요청 · 자동 접수 · 수동 접수 · 자료 확인 필요 건수(모두 계산값). 칸을 누르면 아래 표가 그 조건으로 바뀐다.
+- 왼쪽: 요청 목록. 보기(오늘 들어온 요청 / 내일 · 일주일 내 · 한 달 내 돌봄 / 자료 확인 필요) · 경로 · 정렬.
+  매칭 전에 요청이 잘 들어갔는지 보는 곳이라 확정 · 매칭 불가 · 취소는 표에서 숨긴다(2026-12-09 사용자 요청).
 - 오른쪽: 연계 복지관 실시간 요청. 한 건을 골라 자세히 본다.
 지금 상태는 돌봄하는 날 현황(store.status.day_status)에서 그대로 가져온다(지어내지 않음).
 연계 복지관과 실제 연결은 아직 없다. 자동 접수는 저장소 source 가 partner 인 요청이다.
@@ -35,9 +36,11 @@ REVIEW = ("draft", "needs_review")
 # 상태 배지 색(오늘의 현황과 같은 뜻 같은 색). 자세히 칸에서만 쓴다. 목록은 '자료 확인 필요'만 빨간 글자.
 BADGE = {"확정": ("#e1f5ee", "#085041"), "승인 기다림": ("#e6f1fb", "#0c447c"), "매칭 불가": ("#fcebeb", "#791f1f"),
          "자료 확인 필요": ("#fcebeb", "#791f1f"), "매칭 기다림": ("#faeeda", "#633806"), "취소": ("#f1efe8", "#444441")}
-VIEWS = ["오늘 들어온 요청", "전체", "자료 확인 필요"]
+VIEWS = ["오늘 들어온 요청", "내일 돌봄", "일주일 내 돌봄", "한 달 내 돌봄", "자료 확인 필요"]
+# 돌봄하는 날 보기: 오늘에서 며칠 뒤부터 며칠 뒤까지
+DAY_VIEWS = {"내일 돌봄": (1, 1), "일주일 내 돌봄": (0, 7), "한 달 내 돌봄": (0, 30)}
 ROUTES = ["모든 경로", "자동", "수동"]
-STATES = ["모든 상태", "매칭 기다림", "승인 기다림", "확정", "매칭 불가", "자료 확인 필요", "취소"]
+HIDE = ("확정", "매칭 불가", "취소")          # 요청 목록에서는 숨기는 상태(매칭 화면에서 본다)
 SORTS = ["최근 들어온 순", "돌봄하는 날 순", "우선순위 높음 먼저"]
 WEEK = "월화수목금토일"
 
@@ -49,19 +52,18 @@ ss = st.session_state
 # 다른 화면(오늘의 현황)에서 넘어오면 보기를 미리 고른다(한 번만).
 _goto = ss.pop("req_list_goto", None)
 if _goto:
-    ss["rl_view"] = _goto.get("view", VIEWS[0])
+    ss["rl_view"] = _goto.get("view") if _goto.get("view") in VIEWS else VIEWS[0]
     ss["rl_route"] = _goto.get("route", ROUTES[0])
-    ss["rl_state"] = STATES[0]
     if _goto.get("focus"):           # 요청 접수에서 막 넣은 요청: 표에서 골라 두고 알림을 한 번 보여 준다
         ss["rl_focus"] = _goto["focus"]
         ss["rl_fresh"] = _goto["focus"]          # 목록에서 색으로 표시할 '방금 접수한' 요청
         ss["rl_notice"] = _goto.get("notice", "")
         ss["rl_sort"] = SORTS[0]                 # 최근 접수 순으로 두어 맨 위에 보이게 한다
-        ss.pop(f"rl_table_{ss['rl_view']}_{STATES[0]}", None)
-ss.setdefault("rl_view", VIEWS[0])
+        ss.pop(f"rl_table_{ss['rl_view']}", None)
+if ss.get("rl_view") not in VIEWS:
+    ss["rl_view"] = VIEWS[0]
 ss.setdefault("rl_route", ROUTES[0])
 ss.setdefault("rl_sort", SORTS[0])
-ss.setdefault("rl_state", STATES[0])
 
 
 def route_of(r: dict) -> str:
@@ -121,8 +123,10 @@ review_all = [{"request_id": q["request_id"], "beneficiary_id": (q["payload"] or
 view = ss["rl_view"]
 pool = {"오늘 들어온 요청": recv_today, "자료 확인 필요": review_all}.get(view)
 if pool is None:
+    _t = dt.date.fromisoformat(today)
+    _lo, _hi = (str(_t + dt.timedelta(days=n)) for n in DAY_VIEWS[view])
     with st.spinner("요청을 모으는 중…"):
-        pool = _upcoming()
+        pool = [r for r in _upcoming() if _lo <= r["service_date"] <= _hi]
 
 
 def _day_rows(days: set[str]) -> dict[str, dict]:
@@ -166,6 +170,12 @@ st.markdown("""<style>
 .rl-kp .v small {font-size:0.95rem;font-weight:500;margin-left:2px;}
 .rl-kp .s {font-size:0.78rem;color:#5b6475;}
 .rl-kp .row {display:flex;justify-content:space-between;gap:10px;}
+.rl-kp.on {outline:2px solid #185fa5;outline-offset:-1px;background:#f5f9fd;}
+[class*='st-key-rlc_'] {position:relative;}
+[class*='st-key-rlc_']:hover .rl-kp:not(.on) {border-color:#9aa1ad;}
+[class*='st-key-rlb_'] {position:absolute !important;inset:0;z-index:3;margin:0 !important;width:100% !important;height:100% !important;}
+[class*='st-key-rlb_'] > div, [class*='st-key-rlb_'] .stButton {width:100% !important;height:100% !important;}
+[class*='st-key-rlb_'] button {width:100% !important;height:100% !important;opacity:0;cursor:pointer;}
 .rl-pc {font-size:0.78rem;color:#5b6475;line-height:1.55;text-align:right;white-space:nowrap;}
 .rl-pc b {color:#0f6e56;font-weight:700;margin-left:4px;}
 .rl-pc .z b {color:#9aa1ad;}
@@ -173,8 +183,6 @@ st.markdown("""<style>
   border:1px solid #9fe1cb;border-radius:6px;padding:1px 8px;margin-left:8px;vertical-align:2px;}
 .rl-pt {display:inline-block;font-size:0.72rem;color:#085041;background:#e1f5ee;border-radius:6px;padding:0 6px;margin-left:4px;}
 .rl-dot {color:#0f6e56;}
-.st-key-rl_more button {padding:0 !important;min-height:0 !important;margin-top:-30px;margin-left:13px;}
-.st-key-rl_more button p {font-size:0.78rem !important;color:#5b6475 !important;}
 .st-key-rl_live {border:1px solid #d8dbe2 !important;border-top:3px solid #1d9e75 !important;border-radius:0 0 12px 12px !important;background:#fff;}
 .rl-lh {font-size:1rem;font-weight:700;color:#04342c;white-space:nowrap;}   /* 제목은 늘 한 줄 */
 .rl-ln {font-size:0.82rem;color:#0f6e56;margin-bottom:4px;}
@@ -200,29 +208,35 @@ div.st-key-rl_live [data-testid='stColumn']:first-child [data-testid='stVertical
 .st-key-rl_detail {border:1px solid #d8dbe2 !important;background:#fff;}
 </style>""", unsafe_allow_html=True)
 
-k1, k2, k3, k4 = st.columns(4)
-k1.markdown(f"<div class='rl-kp' style='border-left-color:#1f2a44'><div class='k'>오늘 들어온 요청</div>"
-            f"<div class='v'>{len(recv_today)}<small>건</small></div></div>", unsafe_allow_html=True)
 _pc = partner_counts(recv_today)
 _pc_html = "".join(f"<div class='{'' if v else 'z'}'>{html.escape(p.replace('노인복지관', ''))}<b>{v}</b></div>"
                    for p, v in _pc.items())
-k2.markdown(f"<div class='rl-kp' style='border-left-color:#1d9e75'><div class='row'><div>"
-            f"<div class='k'><span class='rl-dot'>●</span> 자동 접수</div>"
-            f"<div class='v'>{n_auto}<small>건</small></div></div><div class='rl-pc'>{_pc_html}</div></div></div>",
-            unsafe_allow_html=True)
-k3.markdown(f"<div class='rl-kp' style='border-left-color:#b4b2a9'><div class='k'>수동 접수</div>"
-            f"<div class='v'>{len(recv_today) - n_auto}<small>건</small></div><div class='s'>{html.escape(_man_txt)}</div></div>",
-            unsafe_allow_html=True)
-k4.markdown(f"<div class='rl-kp' style='border-left-color:#e24b4a'><div class='k'>자료 확인 필요</div>"
-            f"<div class='v' style='color:#a32d2d'>{len(review_all)}<small>건</small></div><div class='s'>&nbsp;</div></div>",
-            unsafe_allow_html=True)
+# (보기, 경로, 왼쪽 띠 색, 안쪽 글)
+_cards = [
+    ("오늘 들어온 요청", "모든 경로", "#1f2a44",
+     f"<div class='k'>오늘 들어온 요청</div><div class='v'>{len(recv_today)}<small>건</small></div>"),
+    ("오늘 들어온 요청", "자동", "#1d9e75",
+     f"<div class='row'><div><div class='k'><span class='rl-dot'>●</span> 자동 접수</div>"
+     f"<div class='v'>{n_auto}<small>건</small></div></div><div class='rl-pc'>{_pc_html}</div></div>"),
+    ("오늘 들어온 요청", "수동", "#b4b2a9",
+     f"<div class='k'>수동 접수</div><div class='v'>{len(recv_today) - n_auto}<small>건</small></div>"
+     f"<div class='s'>{html.escape(_man_txt)}</div>"),
+    ("자료 확인 필요", "모든 경로", "#e24b4a",
+     f"<div class='k'>자료 확인 필요</div><div class='v' style='color:#a32d2d'>{len(review_all)}<small>건</small></div>"
+     "<div class='s'>&nbsp;</div>"),
+]
 
 
-def _show_review() -> None:
-    ss["rl_view"] = "자료 확인 필요"
+def _pick_card(v: str, r: str) -> None:
+    ss["rl_view"], ss["rl_route"] = v, r
 
 
-k4.button("모아 보기 →", key="rl_more", type="tertiary", on_click=_show_review)
+for _i, (_col, (_v, _r, _c, _body)) in enumerate(zip(st.columns(4), _cards)):
+    _on = ss["rl_view"] == _v and (ss.get("rl_route") or ROUTES[0]) == _r
+    with _col.container(key=f"rlc_{_i}"):
+        st.markdown(f"<div class='rl-kp{' on' if _on else ''}' style='border-left-color:{_c}'>{_body}</div>",
+                    unsafe_allow_html=True)
+        st.button(_v if _r == "모든 경로" else f"{_r} 접수", key=f"rlb_{_i}", on_click=_pick_card, args=(_v, _r))
 
 # ── 목록 | 실시간 요청 ─────────────────────────────────────────────────────────
 _note = ss.pop("rl_notice", None)
@@ -231,27 +245,20 @@ if _note:
                 "border-right:1px solid #d8dbe2;border-bottom:1px solid #d8dbe2;padding:9px 14px;margin-bottom:6px;"
                 f"font-size:0.95rem;color:#1f2937'><b style='color:#0f6e56'>접수했습니다</b> · {html.escape(_note)}</div>",
                 unsafe_allow_html=True)
+st.segmented_control("보기", VIEWS, key="rl_view", label_visibility="collapsed",
+                     help="일주일 내·한 달 내 돌봄은 오늘부터 셈")
 _has_live = any(r["channel"] == CH_AUTO for r in recv_today)
 # 실시간 요청이 없으면 오른쪽 상자는 제목만 보이므로 좁게, 남는 자리는 목록에 준다.
 left, right = st.columns([1.65, 1] if _has_live else [2.7, 1], gap="medium")
 
 with left:
-    f1, f2, f3 = st.columns([2.2, 1.6, 1.4], vertical_alignment="bottom")
-    f1.segmented_control("보기", VIEWS, key="rl_view", label_visibility="collapsed",
-                         help="전체: 돌봄하는 날이 오늘이거나 그 뒤인 요청 모두")
+    f2, f3 = st.columns([1.6, 1.4], vertical_alignment="bottom")
     f2.segmented_control("경로", ROUTES, key="rl_route", label_visibility="collapsed")
     f3.selectbox("정렬", SORTS, key="rl_sort", label_visibility="collapsed")
     route = ss.get("rl_route") or ROUTES[0]
     rows = [r for r in pool if route == "모든 경로" or (route == "자동") == (r["channel"] == CH_AUTO)]
-    _cnt = {s_: 0 for s_ in STATES}
-    for r in rows:
-        _cnt[status_of(r)] = _cnt.get(status_of(r), 0) + 1
-    _cnt[STATES[0]] = len(rows)
-    st.segmented_control("상태", STATES, key="rl_state", label_visibility="collapsed",
-                         format_func=lambda s_: f"{s_} {_cnt.get(s_, 0)}")
-    state = ss.get("rl_state") or STATES[0]
-    if state != STATES[0]:
-        rows = [r for r in rows if status_of(r) == state]
+    n_hidden = sum(1 for r in rows if status_of(r) in HIDE)
+    rows = [r for r in rows if status_of(r) not in HIDE]
     sort = ss.get("rl_sort") or SORTS[0]
     if sort == "돌봄하는 날 순":
         rows.sort(key=lambda r: (r["service_date"], r.get("start_min") or 0, r["request_id"]))
@@ -264,13 +271,11 @@ with left:
 
     picked = None
     if not rows:
-        st.info({"자료 확인 필요": "확인을 기다리는 요청이 없습니다."}.get(view, "보여 줄 요청이 없습니다.")
-                if state == STATES[0] else f"‘{state}’ 요청이 없습니다.")
+        st.info({"자료 확인 필요": "확인을 기다리는 요청이 없습니다."}.get(view, "보여 줄 요청이 없습니다."))
     else:
         df = pd.DataFrame([{
             "접수시간": ("방금 · " if r["request_id"] == ss.get("rl_fresh") else "")
-                        + (r["requested_at"][11:16] if r["requested_at"][:10] == today
-                           else f"{_short(r['requested_at'][:10])} {r['requested_at'][11:16]}"),
+                        + f"{_short(r['requested_at'][:10])} {r['requested_at'][11:16]}",
             "경로": ("● 자동" if r["channel"] == CH_AUTO else route_of(r)),
             "어르신 · 서비스": f"{elder_label(r['beneficiary_id'], _enames)} · "
                           + SERVICE_KO.get(r["service_type"], r["service_type"]),
@@ -293,7 +298,7 @@ with left:
             return ["background-color:#e1f5ee;font-weight:700;color:#0f3d30" if on else "" for _ in row]
 
         ev = st.dataframe(df.style.apply(_color).apply(_mark, axis=1), hide_index=True, width="stretch", on_select="rerun",
-                          selection_mode=["single-row", "single-cell"], key=f"rl_table_{view}_{state}",
+                          selection_mode=["single-row", "single-cell"], key=f"rl_table_{view}",
                           height=min(35 * (len(df) + 1) + 3, 460))
         # 체크칸(줄 고르기)과 줄의 글자(칸 고르기) 둘 다 펼친다. 둘 다 남아 있으면 방금 바뀐 쪽을 따른다.
         _rows = list(ev.selection.rows) if ev and ev.selection else []
@@ -318,6 +323,8 @@ with left:
             picked = rows[sel[0]]
             if picked["channel"] == CH_AUTO:
                 ss["rl_live_pick"] = picked["request_id"]
+    if n_hidden:
+        st.caption(f"확정 · 매칭 불가 · 취소 {n_hidden}건은 이 표에서 숨김")
 
 
 def _go_day(day: str) -> None:
@@ -353,7 +360,7 @@ def _detail_buttons(r: dict, where: str) -> None:
         if not r["request_id"].startswith("가져옴-"):      # CSV 자료 불러오기 탭은 뺐다(2026-12-08)
             st.button("확인하러 가기", key=f"rl_go_fix_{where}", on_click=_go_tab, args=("상담 메모 붙여넣기",))
     elif status_of(r) not in ("-", SHOW[STATUS_CANCELLED]):
-        st.button("매칭|돌봄·배정으로", key=f"rl_go_day_{where}", on_click=_go_day, args=(r["service_date"],))
+        st.button("매칭/돌봄·배정으로", key=f"rl_go_day_{where}", on_click=_go_day, args=(r["service_date"],))
 
 
 with left:

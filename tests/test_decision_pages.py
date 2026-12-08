@@ -32,7 +32,8 @@ def test_save_decision_on_day_page_then_status_board(_temp_store, monkeypatch):
     board = AppTest.from_file(str(ROOT / "app" / "status_board.py"), default_timeout=300)
     board.run()
     assert not board.exception, [e.message for e in board.exception]
-    board.selectbox(key="status_date").set_value(DAY).run()
+    board.session_state["status_date"] = DAY
+    board.run()
     table = next(d.value for d in board.dataframe if "비고" in d.value.columns)   # 전체 목록
     assert table.loc[table["요청"] == rid, "비고"].iloc[0].startswith("연계 기관에 연락")
 
