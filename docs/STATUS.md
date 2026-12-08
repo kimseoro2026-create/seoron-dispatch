@@ -2585,3 +2585,13 @@ AI 46건→43건이 된 것은 실행할 수 없던 중복 배정 3건이 빠진
 - 테스트: `test_field_mode_memo_screen_is_simple` → `test_field_mode_memo_screen_is_same_as_full`(세 가지 넣는 방법, 사진 업로드 전환,
   AI 연결 없을 때 규칙 정리 표시, 처리자 자동 채움). 고치기 전 실패·고친 뒤 통과 확인. 전체 725개 통과.
 - 본 링크 서버 `.env` 에 AI 설정 세 줄을 사용자가 넣음(12-08). 예비 링크 Secrets 는 아직.
+
+## 2026-12-08 밤 AI 모델 claude-fable-5 → claude-sonnet (상담 메모가 30초 넘게 걸리고 ReadTimeout)
+
+- 문제: 본 링크에서 메모 정리가 30초 안팎, 사진 첨부 후 'AI로 정리하기'는 'AI 호출 실패: 연결 오류(ReadTimeout)'.
+- 게이트웨이 `/v1/models` 로 쓸 수 있는 모델 이름을 확인한 뒤, 같은 메모 사진 1장·같은 메모로 재 봄(재시도 없이 1회씩):
+  claude-fable-5 사진 읽기 61초·정리 56초 / claude-sonnet 7초·6초 / claude-sonnet-5-5 8초·6초 / claude-haiku 5초·7초 /
+  anthropic/claude-haiku-4-5 93초·5초. 다섯 모두 정리 결과 정상, 읽은 글자 수준도 같았다(대략 비교, 손글씨는 미확인).
+- 결정(사용자, 12-08): `LLM_MODEL=claude-sonnet`. 코드는 그대로, 설정만 바꿈. 내 컴퓨터 `.env` 바꿈.
+  본 링크 서버 `.env` 와 예비 링크 Secrets 는 사용자가 바꾼다.
+- 영향: fable 로 저장해 둔 메모 정리 결과는 모델이 달라 다시 쓰이지 않는다(같은 메모는 sonnet 이 새로 정리). 정확도 평가의 저장된 숫자는 그대로.
