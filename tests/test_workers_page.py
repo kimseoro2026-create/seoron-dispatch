@@ -31,26 +31,26 @@ def test_workers_page_flow(_temp_store):
     assert not at.exception, [e.message for e in at.exception]
     assert len(at.dataframe[0].value) == 20
 
-    # 처리자 없이 저장 → 오류
-    _btn(at, "저장").click().run()
-    assert any("처리자" in e.value for e in at.error)
+    # 처리자 입력칸 없이 저장 → 기록은 '복지관'
+    assert not any(t.label == "담당자" for t in at.text_input)
+    at.button(key="save_info_W01").click().run()
+    assert not at.error and Store(_temp_store).worker_profiles()["W01"]["_actor"] == "복지관"
 
     # 확정 일정이 있는 인력을 그날 휴무로 → 충돌 알림, 확정은 그대로
-    next(b for b in at.selectbox if b.key == "shift_date").set_value(DATE).run()
-    next(b for b in at.selectbox if b.key == "shift_worker").set_value(busy).run()
-    # 폼 안의 값은 '저장'을 누를 때 함께 넘어간다(따로 run 하지 않음)
-    next(b for b in at.selectbox if b.label == "이날 근무").set_value("휴무")
-    next(t for t in at.text_input if t.key == "shift_actor").input("테스트")
-    _btn(at, "이날 근무 저장").click().run()
+    at.session_state["sel_worker"] = busy
+    at.run()
+    at.selectbox(key=f"shift_date_{busy}").set_value(DATE).run()
+    at.selectbox(key=f"dc_{busy}_{DATE}").set_value("휴무").run()
+    at.button(key=f"save_day_{busy}").click().run()
     assert not at.exception, [e.message for e in at.exception]
     assert any("맞지 않는 확정 일정" in w.value for w in at.warning)
     s = Store(_temp_store)
     assert s.day_shifts(DATE)[busy]["off"] is True and len(s.confirmed(DATE)) == n_conf
 
-    # 예시 근무표 → 정상 4행 가져오기(W99 오류)
-    at.radio[0].set_value("예시 근무표(가상)").run()
-    next(t for t in at.text_input if t.key == "csv_shift_actor").input("테스트").run()
-    _btn(at, "정상 행 가져오기").click().run()
+    # 근무표 가져오기 창: 예시 근무표 → 정상 4행 가져오기(W99 오류)
+    next(b for b in at.button if b.label == "근무표 가져오기").click().run()
+    at.radio(key="shift_src").set_value("예시 근무표").run()
+    next(b for b in at.button if b.label.startswith("정상 ") and b.label.endswith("행 가져오기")).click().run()
     assert not at.exception, [e.message for e in at.exception]
     assert any("오류 1행" in m.value for m in at.success)
     # 2026-12-08 근무 유형 변경: W05(전일 근무자, 주 15시간 꽉 참) 대신 W12(오후 3일)로 예시를 바꿨다
