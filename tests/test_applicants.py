@@ -159,6 +159,10 @@ def test_page_flow_example_import_approve_then_worker_list(_temp_store):
     assert any("새 지원자 3명" in s.value for s in at.success)
     aid = at.session_state["ap_pick"]                                    # 표에서 누르기 전에는 맨 위 대기 지원자가 열린다
     assert aid == Store(_temp_store).applicants("대기")[0]["applicant_id"]
+    # '지원서: 월~금 · 종일 09:00~18:00' 의 ~ 두 개가 취소선으로 보이지 않게(2026-12-08)
+    import re
+    assert not [m.value for m in at.markdown                              # HTML 블록(<div…)은 마크다운으로 읽지 않는다
+                if not m.value.startswith("<") and re.search(r"(?<!\\)~", m.value)]
     at.checkbox(key=f"ap_q_{aid}").check()
     at.selectbox(key=f"ap_dong_{aid}").set_value("동탄2동")
     # 첫 지원자는 종일·월~금 → 그대로는 주 15시간을 넘어 승인되지 않는다

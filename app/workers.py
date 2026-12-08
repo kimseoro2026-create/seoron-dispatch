@@ -479,7 +479,7 @@ with st.container(border=True):
             by_id = {r["request_id"]: r for r in inst.requests}
             wk = next((w for w in inst.workers if w["worker_id"] == wid), None)
             if wk is not None:
-                st.caption(f"근무 {_hhmm(wk['shift_start_min'])}~{_hhmm(wk['shift_end_min'])} · 휴게 {break_label(wk)}")
+                st.caption(no_strike(f"근무 {_hhmm(wk['shift_start_min'])}~{_hhmm(wk['shift_end_min'])} · 휴게 {break_label(wk)}"))
             svc_ko = {"hospital_escort": "병원동행", "household_support": "가사지원"}
             out, missing = [], []
             for j in sorted((c for c in store.confirmed(sd) if c["worker_id"] == wid), key=lambda c: c["arrive_min"]):

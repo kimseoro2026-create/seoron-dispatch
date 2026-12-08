@@ -23,7 +23,7 @@ import streamlit as st
 
 from adapters.google_sheet import SheetError, read_values, service_email, settings
 from app._auth import current_user
-from app._ui import info_strip, page_css, stat_cards
+from app._ui import info_strip, no_strike, page_css, stat_cards
 from intake.applicants import (QUALS, SLOT_KO, WEEKDAY_KO, mask_phone, parse_csv, parse_rows,
                                worker_profile)
 from intake.import_csv import file_hash
@@ -290,7 +290,7 @@ with st.container(border=True, key="ap_card"):
         if not a.get("dongs") and not a.get("anywhere"):
             st.markdown(":orange-badge[활동 지역이 권역과 맞지 않음 · 출발 위치를 골라 주세요]")
         # 요일·시간은 지원자가 폼에 적은 근무가능요일·시간으로 미리 채운다. 면접에서 바뀐 것만 고치면 된다.
-        st.markdown(f"**근무 요일·시간** &nbsp; :blue-badge[지원서: {_short_days(a['weekdays'])} · {_slot(a['time_slot'])}]",
+        st.markdown(no_strike(f"**근무 요일·시간** &nbsp; :blue-badge[지원서: {_short_days(a['weekdays'])} · {_slot(a['time_slot'])}]"),
                     help="지원자가 구글 폼에 적은 근무가능요일·시간으로 채워 두었습니다. 면접에서 바뀐 것만 고쳐 주세요.")
         day_cols = st.columns(5)
         week = {}
