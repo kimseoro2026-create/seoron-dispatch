@@ -181,6 +181,8 @@ st.markdown("""<style>
 .st-key-wx_box > [data-testid='stLayoutWrapper'] {flex-grow:0 !important;height:auto !important;}
 .st-key-wx_box [data-testid='stElementContainer']:has(.so-wx) {flex-grow:1;}
 .st-key-wx_box [data-testid='stMarkdownContainer']:has(.so-wx), .st-key-wx_box [data-testid='stMarkdown']:has(.so-wx) {height:100%;}
+/* 2026-12-08: Streamlit 기본 markdown 아래 여백(-1rem) 때문에 강수·일출·일몰 칸이 날씨 상자 테두리 밖으로 16px 넘쳤다 */
+.st-key-wx_box [data-testid='stMarkdownContainer']:has(.so-wx) {margin-bottom:0 !important;}
 .st-key-wx_toggle button {padding:0 6px;min-height:2.2rem;font-size:0.8rem;}
 .st-key-today_card {gap:0.8rem !important;padding-top:18px !important;padding-bottom:18px !important;}
 .st-key-today_card [data-testid="stVerticalBlock"] {gap:0.4rem;}
