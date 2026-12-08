@@ -523,7 +523,7 @@ def _apply(action: str, reason: str, reviewer: str) -> bool:
 
 
 # ── 최종 요청 확인(왼쪽) · 접수되면 보일 요청 카드(오른쪽) ───────────────────
-from app._names import elder_label  # noqa: E402
+from app._names import elder_label, elder_names, memo_name_mismatch  # noqa: E402
 from app._request_card import CSS as CARD_CSS, card_html  # noqa: E402
 
 st.markdown("""<style>
@@ -536,13 +536,16 @@ div.st-key-mc_final {height:100%;border:2px solid #1b2a55;border-radius:10px;pad
 .mf-tb td {padding:7px 8px;border-bottom:1px solid #eef0f3;color:#1f2937;font-weight:600;}
 .mf-empty {color:#a32d2d;font-weight:500;}
 .mf-miss {font-size:0.92rem;color:#a32d2d;margin:6px 0;}
+.mf-warn {font-size:0.92rem;color:#633806;background:#faeeda;border-radius:6px;padding:8px 10px;margin:6px 0;}
 div.st-key-mc_submit button {background:#1b2a55 !important;border-color:#1b2a55 !important;min-height:44px;}
 div.st-key-mc_submit button p {color:#fff !important;font-weight:700;font-size:1rem;}
 </style>""", unsafe_allow_html=True)
 
 _svc = final.get("service_type")
 _svc_ko = SERVICE_KO.get(_svc, "")
-_elder = elder_label(final.get("beneficiary_id"))
+_enames = elder_names(store)               # 담당자가 새로 등록한 어르신 이름도 쓴다
+_elder = elder_label(final.get("beneficiary_id"), _enames)
+_name_diff = memo_name_mismatch(text, final.get("beneficiary_id"), _enames)
 
 
 def _day(v) -> str | None:
@@ -600,6 +603,10 @@ with fin_col, st.container(key="mc_final"):
     reviewer = actor_input("처리자", value=current_user() or "", placeholder="담당자 이름 또는 ID")
     if reviewer.strip():
         rows_.append(("넣는 사람", reviewer.strip()))
+    if _name_diff:                  # 2026-12-08: 메모의 이름과 명단 이름이 다르면 알린다(고치거나 막지 않음)
+        st.markdown(f"<div class='mf-warn'>⚠ 메모의 이름(<b>{html.escape(_name_diff[0])}</b>)과 명단의 "
+                    f"{html.escape(str(final.get('beneficiary_id')))} 이름(<b>{html.escape(_name_diff[1])}</b>)이 "
+                    "다릅니다. 번호가 맞는지 확인한 뒤 접수하세요.</div>", unsafe_allow_html=True)
     st.markdown("<table class='mf-tb'>" + "".join(f"<tr><th>{html.escape(a)}</th><td>{_cell(b)}</td></tr>"
                                                   for a, b in rows_) + "</table>", unsafe_allow_html=True)
     if problems:

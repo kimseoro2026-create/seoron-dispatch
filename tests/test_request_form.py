@@ -316,3 +316,19 @@ def test_hospital_search_slow_platform_words(kind, word):
             raise ApiCallError(kind, "x", 503 if kind == "server" else None)
     r = search_hospitals("동탄", client=C())
     assert not r.ok and word in r.error
+
+
+def test_memo_name_differs_from_registry_shows_warning(_temp_store, monkeypatch):
+    """2026-12-08: 메모 'B0136 최용구 어르신'이 명단의 B0136(다른 이름)으로 아무 표시 없이 접수될 뻔했다."""
+    import adapters.llm as llm
+    from f0.names import synthetic_name
+    monkeypatch.setattr(llm, "load_config", lambda *a, **k: None)
+    from streamlit.testing.v1 import AppTest
+    at = AppTest.from_file(str(ROOT / "app" / "request_cards.py"), default_timeout=120)
+    at.session_state["auth_user"] = "복지사A"
+    at.run()
+    at.text_area(key="memo_paste").input("[상담 메모] 접수 2026-11-10 10:00\n대상자 B0136 최용구 어르신 가사지원 요청.").run()
+    _btn(at, "AI로 정리하기").click().run()
+    assert not at.exception, [e.message for e in at.exception]
+    warn = [m.value for m in at.markdown if "<div class='mf-warn'>" in m.value]
+    assert warn and "최용구" in warn[0] and synthetic_name("B0136") in warn[0]

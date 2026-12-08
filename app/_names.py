@@ -62,3 +62,26 @@ def worker_label(wid: str | None, names: dict[str, str] | None = None) -> str:
     if not wid:
         return ""
     return f"{mask_name(virtual_name(wid, (names or {}).get(wid)))}({wid})"
+
+
+_NOT_NAME = {"어르신", "대상자", "대상", "고객", "이용자", "본인", "보호자", "님"}
+
+
+def memo_name_mismatch(text: str | None, bid: str | None,
+                       names: dict[str, str] | None = None) -> tuple[str, str] | None:
+    """메모에서 번호 바로 옆에 적힌 이름이 명단 이름과 다르면 (메모 이름, 명단 이름). 아니면 None.
+
+    2026-12-08: 'B0136 최용구 어르신'이 명단의 B0136(한분례)으로 아무 표시 없이 접수될 뻔했다.
+    번호 뒤 'B0136 최용구 어르신/님/씨', 괄호 'B0136' 앞 '최용구(B0136)' 두 가지만 이름으로 본다.
+    판정하지 않고 담당자에게 알리기만 한다(이름·번호를 고치지 않음).
+    """
+    if not text or not bid:
+        return None
+    b = re.escape(str(bid))
+    found = [m.group(1) for m in re.finditer(rf"{b}\s*[,:·)\]]?\s*([가-힣]{{2,4}})\s*(?:어르신|님|씨)", text)]
+    found += [m.group(1) for m in re.finditer(rf"([가-힣]{{2,4}})\s*[(\[]\s*{b}\s*[)\]]", text)]
+    reg = str((names or {}).get(bid) or synthetic_name(bid)).strip()
+    for nm in found:
+        if nm not in _NOT_NAME and nm != reg:
+            return nm, reg
+    return None
