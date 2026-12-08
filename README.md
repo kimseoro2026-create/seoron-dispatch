@@ -38,6 +38,12 @@ streamlit run app/main.py           # 화면 (Windows: scripts\run_app.bat)
 저장소에 생성된 권역과 이동시간 행렬 압축본(`travel_matrix.csv.gz`)이 들어 있어 바로 화면이 뜹니다.
 Streamlit Community Cloud 배포 시 Main file 은 `app/main.py`, Python 은 3.12 또는 3.13 을 고릅니다.
 
+## 시연 영상 준비(2026-12-08)
+
+- `data/processed/requests.csv`의 12/9~12/11 요청을 하루 16~17건으로 줄이고 접수 경로(`channel`: 연계 복지관 자동·전화·방문)를 넣었다(`tools/make_demo_requests.py`). 원본은 커밋 9eb5903.
+- 앱을 처음 열면 12/9 일정을 전날 확정한 것처럼 채우고, 지원자 3명을 대기로 둔다(`app/_demo.py`). 왼쪽 바 맨 아래 '시연 초기화'로 처음 화면으로 돌아간다.
+- 이미 저장된 실험 결과(`data/experiments`)와 보고서 수치는 그대로다. 30일 실험을 다시 돌리면 12/9~12/11 값이 달라진다.
+
 ## 실험 다시 돌리기
 
 ```bash

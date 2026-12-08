@@ -15,22 +15,38 @@ PARTNER_NAME = "동탄노인복지관"
 PARTNER_SOURCE = "partner"
 CH_AUTO = f"연계 복지관({PARTNER_NAME}) 자동 접수"
 CH_MANUAL = "수동 접수"
+# 기본 요청 파일의 channel 열(2026-12-08 시연용으로 추가)로 접수 경로를 보인다.
+# partner = 연계 복지관 자동 접수, 나머지는 수동 접수의 세부 경로.
+ROUTE_KO = {"phone": "전화", "visit": "방문"}
 
 
 @st.cache_data(show_spinner=False)
 def _csv_requests(path: str, mtime: float) -> list[dict]:
     """가상 요청 파일의 받은 시각·돌봄하는 날 (파일이 바뀌면 다시 읽는다)."""
     df = pd.read_csv(path, dtype={"request_id": str, "beneficiary_id": str})
+    has_ch = "channel" in df.columns
     return [{"request_id": r.request_id, "beneficiary_id": r.beneficiary_id, "service_type": r.service,
              "priority": int(r.priority), "service_date": str(r.service_date), "requested_at": str(r.requested_at),
-             "start_min": r.time_window_start_min} for r in df.itertuples()]
+             "start_min": r.time_window_start_min, "route": str(r.channel) if has_ch else ""}
+            for r in df.itertuples()]
+
+
+def _not_yet(at: str, day: str) -> bool:
+    """오늘 받은 시각이 아직 오지 않은 요청(시간이 되면 하나씩 들어온다, 2026-12-08 시연용)."""
+    from app._today import today_str
+    if day != today_str():
+        return False
+    import datetime as dt
+    now = dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).strftime("%H:%M")
+    return at[11:16] > now
 
 
 def received_on(store, data_dir: Path, day: str) -> list[dict]:
     """day 에 들어온 돌봄 요청(받은 날 기준). 가상 요청 파일 + 담당자가 넣은 요청. 받은 시각 순."""
     f = Path(data_dir) / "requests.csv"
-    out = {r["request_id"]: dict(r, store_status=None, channel=CH_MANUAL)
-           for r in (_csv_requests(str(f), f.stat().st_mtime) if f.exists() else []) if r["requested_at"][:10] == day}
+    out = {r["request_id"]: dict(r, store_status=None, channel=CH_AUTO if r["route"] == PARTNER_SOURCE else CH_MANUAL)
+           for r in (_csv_requests(str(f), f.stat().st_mtime) if f.exists() else [])
+           if r["requested_at"][:10] == day and not _not_yet(r["requested_at"], day)}
     for q in store.requests():
         pl = q["payload"] or {}
         at = str(pl.get("requested_at") or "")
@@ -81,13 +97,25 @@ def is_online(applicant: dict) -> bool:
     return str(applicant.get("source") or "").startswith(ONLINE_PREFIX)
 
 
+def _clock(t: str) -> str:
+    """'2026. 12. 1 오후 2:40:51'(구글 폼 타임스탬프) 또는 '2026-12-01T14:40:51' → '14:40'. 못 읽으면 빈 글자."""
+    import re
+    m = re.match(r"\d{4}\D+\d{1,2}\D+\d{1,2}\D*?(오전|오후)?\s*(\d{1,2}):(\d{2})", t or "")
+    if not m:
+        return ""
+    ampm, h, mi = m.group(1), int(m.group(2)), m.group(3)
+    if ampm:
+        h = h % 12 + (12 if ampm == "오후" else 0)
+    return f"{h:02d}:{mi}"
+
+
 def applicant_html(a: dict) -> str:
     """알림 카드의 한 줄: 들어온 시각 / 이름 · 자격 / 활동 지역 · 근무 희망."""
     import html
     from app._names import mask_name
     from intake.applicants import SLOT_KO, WEEKDAY_KO
     sub = str(a.get("submitted_at") or "")          # 신청자가 낸 시각(없으면 불러온 시각)
-    at = sub[11:16] if len(sub) >= 16 else str(a.get("created_at") or "")[11:16]
+    at = _clock(sub) or str(a.get("created_at") or "")[11:16]
     quals = "·".join(a.get("quals") or []) or "자격 미기재"
     days = "·".join(WEEKDAY_KO[d] for d in (a.get("weekdays") or []))
     area = a.get("area_text") or ("지역 상관없음" if a.get("anywhere") else "")

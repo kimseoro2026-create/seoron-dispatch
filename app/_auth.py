@@ -164,20 +164,11 @@ def require_login() -> dict | None:
 
 
 def sidebar_account(user: dict) -> None:
-    """왼쪽 아래: 누구로 들어왔는지, 나가기, 처음 상태로 되돌리기(자기 데이터만), 관리자 기록 내려받기."""
+    """왼쪽 아래: 관리자 기록 내려받기(전체 권한일 때만)."""
     if st.session_state.get("auth_shared"):      # 함께 쓰는 저장소: 혼자 지우기·아이디별 내려받기 없음
         return
     with st.sidebar:
-        st.divider()
-        if True:    # 함께 쓰는 저장소는 한 사람이 지우지 못하게
-            with st.expander("처음 상태로 되돌리기"):
-                st.caption("이 아이디로 확인한 요청, 승인, 처리 기록을 모두 지우고 처음 상태로 돌아갑니다. 다른 사람 기록은 그대로입니다.")
-                sure = st.checkbox("지우는 데 동의합니다", key="auth_reset_ok")
-                if st.button("되돌리기", key="auth_reset", disabled=not sure):
-                    reset_user_store(user["id"])
-                    st.session_state.pop("auth_reset_ok", None)
-                    st.success("처음 상태로 되돌렸습니다.")
-                    st.rerun()
+        # '처음 상태로 되돌리기'는 왼쪽 바에서 뺐다(2026-12-08 사용자 요청). 시연 모드에서는 '시연 초기화'를 쓴다.
         if user["mode"] == "full":
             data = export_user_stores(load_users())
             st.download_button("체험 기록 내려받기 (모든 아이디, zip)", data, file_name="seoron-trial-records.zip",

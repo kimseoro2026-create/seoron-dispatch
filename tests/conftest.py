@@ -10,4 +10,6 @@ def _temp_store(tmp_path, monkeypatch):
     monkeypatch.setenv("SEORON_TODAY", "2026-11-02")
     # 화면이 저절로 외부 API(기상청 예보 새로 받기)를 부르지 않게 한다. 테스트는 실제 네트워크를 쓰지 않는다.
     monkeypatch.setenv("SEORON_NO_LIVE_API", "1")
+    # 시연 첫 화면 준비(app/_demo.py)는 기존 테스트에서 끈다. 시연 테스트(test_demo_mode)만 켠다.
+    monkeypatch.setenv("SEORON_DEMO", "0")
     return path

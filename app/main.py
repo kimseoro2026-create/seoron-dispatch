@@ -43,6 +43,15 @@ inject_css()
 user = require_login()          # Secrets 에 아이디가 있으면 로그인 화면(없으면 지금처럼 바로 열림)
 hidden = FIELD_HIDDEN if (user and user["mode"] == "field") else ()
 
+# 시연 준비: 12/9 시연일 아침 운영 화면처럼 저장소를 한 번 채운다(app/_demo.py). 접속 저장소마다 한 번.
+from app import _demo  # noqa: E402
+
+if _demo.enabled() and not st.session_state.get("_demo_ready"):
+    from store import Store as _DemoStore
+    with st.spinner("시연 화면을 준비하는 중…"):
+        _demo.ensure(_DemoStore())
+    st.session_state["_demo_ready"] = True
+
 menu = {
     "오늘 운영": [
         ("status_board.py", "오늘의 현황", ":material/home:", {"default": True}),
@@ -141,10 +150,29 @@ with st.sidebar, st.container(key="org_bottom"):     # 왼쪽 바 맨 아래: �
                 unsafe_allow_html=True)        # 왼쪽 바 맨 위(아래 CSS order 로 메뉴보다 위에 놓는다)
     if user:                                   # 로그인 없이 여는 경우(로컬·계정 미설정)는 user 가 None
         sidebar_account(user)
+if _demo.enabled():                            # 왼쪽 바 맨 아래 '시연 초기화'(시연 뒤 처음 화면으로)
+    def _demo_reset() -> None:
+        from store import Store as _S
+        _demo.reset(_S())
+        st.cache_data.clear()
+        keep = {k: v for k, v in st.session_state.items() if str(k).startswith("auth")}   # 로그인은 그대로
+        st.session_state.clear()
+        st.session_state.update(keep)
+        st.session_state["_demo_ready"] = True
+        st.toast("시연 처음 화면으로 되돌렸습니다.")
+
+    with st.sidebar, st.container(key="demo_reset"):
+        with st.popover("시연 초기화", width="stretch"):
+            st.caption("시연 중에 바꾼 확정·취소·지원자 처리·새 요청을 지우고 처음 화면으로 돌아갑니다.")
+            st.button("처음 화면으로 되돌리기", type="primary", width="stretch", key="demo_reset_go",
+                      on_click=_demo_reset)
 st.markdown("<style>"
     # 화면마다 왼쪽 바에 넣는 설정(배정·승인의 '보기 설정' 등)은 메뉴 아래에 그대로 두고, 이 묶음만 메뉴 위 빈자리에 고정한다.
     "[data-testid='stSidebarContent'] {position:relative;}"
     "[data-testid='stSidebarUserContent'] {padding-bottom:6rem;}"
+    ".st-key-demo_reset {order:9999;margin-top:1.5rem;}"          # 시연 초기화: 화면별 설정보다 아래, 맨 끝
+    ".st-key-demo_reset button {border:1px dashed #b4b2a9 !important;background:transparent !important;}"
+    ".st-key-demo_reset button p {font-size:0.82rem !important;color:#5b6475 !important;}"
     ".st-key-worker_pop, .st-key-partner_pop {position:relative;}"
     ".st-key-wp_x, .st-key-pp_x {position:absolute;top:4px;right:6px;width:auto !important;z-index:2;}"
     ".st-key-wp_x button, .st-key-pp_x button {min-height:0 !important;padding:0 4px !important;color:#8a93a6 !important;}"
