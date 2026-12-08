@@ -300,12 +300,13 @@ with st.container(border=True, key="ap_card"):
             v = day_cols[d].selectbox(WEEKDAY_KO[d], opts, index=opts.index(dflt), key=f"ap_wk_{aid}_{d}")
             if v != "쉼":
                 week[d] = v
-        total_h, max_h = wr.week_minutes(week) // 60, wr.weekly_max_minutes() // 60
-        over = total_h > max_h
-        st.markdown(f"주 **{total_h}시간** / 최대 {max_h}시간"
-                    + (" &nbsp; :red-badge[주 한도 넘음]" if over else ""),
-                    help=f"휴게 포함 시간입니다. {wr.break_after_minutes() // 60}시간 이상 근무하는 날은 "
-                         f"휴게 {wr.rule_break_minutes()}분이 자동으로 들어갑니다. 면접에서 정한 대로 골라 주세요.")
+        total_m, max_m = wr.week_minutes(week), wr.weekly_max_minutes()
+        hm = lambda m: f"{m // 60}시간" + (f" {m % 60}분" if m % 60 else "")  # noqa: E731
+        st.markdown(f"주 **{hm(total_m)}** / 최대 {hm(max_m)}"
+                    + (" &nbsp; :red-badge[주 한도 넘음]" if total_m > max_m else ""),
+                    help=f"휴게를 뺀 근무 시간입니다. {wr.break_after_minutes() // 60}시간 이상 근무하는 날은 휴게 "
+                         f"{wr.rule_break_minutes()}분, 종일은 {wr.long_break_minutes()}분이 자동으로 들어갑니다. "
+                         "면접에서 정한 대로 골라 주세요.")
     else:
         qual_ok, skills, dong, week = False, [], None, {}
     reason = st.text_input("사유", key=f"ap_rs_{aid}", placeholder="반려는 사유 필수" if decision == "반려" else "선택")

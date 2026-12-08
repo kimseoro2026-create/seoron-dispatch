@@ -161,7 +161,7 @@ def test_page_flow_example_import_approve_then_worker_list(_temp_store):
     assert aid == Store(_temp_store).applicants("대기")[0]["applicant_id"]
     at.checkbox(key=f"ap_q_{aid}").check()
     at.selectbox(key=f"ap_dong_{aid}").set_value("동탄2동")
-    # 첫 지원자는 종일·월~금(주 45시간) → 그대로는 주 15시간을 넘어 승인되지 않는다
+    # 첫 지원자는 종일·월~금 → 그대로는 주 15시간을 넘어 승인되지 않는다
     at.button(key=f"ap_save_{aid}").click().run()
     assert any("15시간" in e.value for e in at.error), [e.value for e in at.error]
     for d in (1, 2, 3):
