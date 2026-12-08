@@ -218,7 +218,6 @@ st.markdown("""<style>
 .st-key-alert_red_missed [data-testid='stButton'] button p {font-size:0.82rem;}
 .so-ch {display:inline-block;font-size:0.8rem;}
 .so-dbadge {display:inline-block;font-size:0.72rem;font-weight:700;color:#a32d2d;background:#fbe7e7;border-radius:6px;padding:1px 7px;margin-right:8px;vertical-align:1px;white-space:nowrap;}
-.so-miss-none {font-size:0.85rem;color:#0f6e46;background:#e3f4ec;border-radius:10px;padding:10px 14px;}
 .so-sec {font-size:1.1rem;font-weight:800;color:#1b2a55;margin:14px 0 4px;}
 .so-todo {padding-bottom:14px;}
 .so-todo .k {font-size:0.88rem;font-weight:600;color:#3d4350;}
@@ -678,8 +677,9 @@ def _toggle_wx() -> None:
     st.session_state["wx_open"] = not st.session_state.get("wx_open", False)
 
 
-def weather_card() -> str:
-    """오른쪽 위 작은 날씨 카드. 고른 동네 이름을 돌려준다."""
+def weather_card(compact: bool = False) -> str:
+    """오른쪽 위 작은 날씨 카드. 고른 동네 이름을 돌려준다.
+    compact: 왼쪽에 '놓치고 있는 일'이 없어 짧아질 때, 아래 칸(강수·일출·일몰)을 빼고 강수만 한 줄로 넣어 높이를 맞춘다."""
     with st.container(border=True, key="wx_box"):
         _sel, _tog = st.columns([1.5, 1], vertical_alignment="center", gap="small")
         is_open = st.session_state.get("wx_open", False)
@@ -720,17 +720,18 @@ def weather_card() -> str:
                 "<div class='meta'>"
                 + (f"<span>체감 <b>{feels:.1f}°</b></span>" if feels is not None else "")
                 + f"<span>습도 <b>{_num(cur.get('REH', ''))}%</b></span>"
-                f"<span>{_wind_word(cur.get('VEC'))} <b>{_num(cur.get('WSD', ''))}m/s</b></span></div></div>"
+                f"<span>{_wind_word(cur.get('VEC'))} <b>{_num(cur.get('WSD', ''))}m/s</b></span>"
+                + (f"<span>강수 <b>{_num(cur.get('POP', ''))}%</b></span>" if compact else "") + "</div></div>"
                 # 오른쪽: 내일
                 f"<div class='side'><div class='pill'>내일 {_wx_tomorrow.month:02d}.{_wx_tomorrow.day:02d}</div>"
                 f"<div class='tl'><span>최저</span><span>최고</span></div>"
                 f"<div class='tt'>{tlo} <i>/</i> {thi}</div>"
                 + (rows or "<div class='when'>내일 시간별 예보 없음</div>") + "</div>"
-                "</div><div class='tiles'>"
+                + ("</div></div>" if compact else "</div><div class='tiles'>"
                 f"<div class='tile blue'><div class='k'>지금 강수</div><div class='v'>{html.escape(pcp)}{'' if pcp == '–' else 'mm'} · {_num(cur.get('POP', ''))}%</div></div>"
                 f"<div class='tile yellow'><div class='k'>일출</div><div class='v'>{rise}</div></div>"
                 f"<div class='tile violet'><div class='k'>일몰</div><div class='v'>{sset}</div></div>"
-                "</div></div>",
+                "</div></div>"),
                 unsafe_allow_html=True)
     return dong
 
@@ -878,14 +879,18 @@ def _missed_block() -> None:
                         b.button(btn, key=f"missed_{i}", on_click=fn, args=args)
             if len(missed) > MISSED_SHOW:
                 _auto_scroll("missed_scroll")
-    else:
-        with st.container(key="missed_none"):
-            st.markdown("<div class='so-miss-none'>✓ 놓치고 있는 일 없음</div>", unsafe_allow_html=True)
+    # 놓친 일이 없으면 아무것도 그리지 않는다(2026-12-08 사용자 요청)
 
 
 st.title("오늘의 돌봄 현황")
 # 왼쪽: 날짜 카드 + 놓치고 있는 일, 오른쪽: 날씨 카드(왼쪽 두 칸 높이에 맞춘다)
 h1, h2 = st.columns([2.5, 1.4], vertical_alignment="top")
+if not missed:
+    # 놓친 일이 없으면 날짜 카드를 오른쪽 날씨 카드 높이까지 늘려, 그 아래 빈자리 없이 '오늘 할 일'이 바로 이어지게 한다.
+    st.markdown("<style>[data-testid='stColumn']:has(.st-key-today_card) > [data-testid='stVerticalBlock'] {height:100%;}"
+                "[data-testid='stColumn']:has(.st-key-today_card) > [data-testid='stVerticalBlock'] > div:has(.st-key-today_card)"
+                " {height:100%;} .st-key-today_card {height:100%;justify-content:space-between;}</style>",
+                unsafe_allow_html=True)
 with h1:
     with st.container(border=True, key="today_card"):
         d1, d2, d3 = st.columns([3.0, 1.25, 1.3], vertical_alignment="center")
@@ -948,7 +953,7 @@ with h1:
     _missed_block()
 
 with h2:
-    _wx_dong = weather_card()
+    _wx_dong = weather_card(compact=not missed)
 if st.session_state.get("wx_open", False):
     weather_detail(_wx_dong)
 
@@ -993,10 +998,10 @@ def _received_on(day: str) -> list[dict]:
 
 def _live_card() -> None:
     """오른쪽 칸(날씨 아래): 연계 복지관에서 자동으로 넘어온 오늘 요청. 최근 5건, 더 있으면 '모두 보기'."""
-    from app._received import PARTNER_NAME, item_html
+    from app._received import item_html
     rows = [r for r in _received_on(today) if r["channel"] == CH_AUTO]
     with st.container(border=True, key="live_card"):
-        st.markdown(f"<div class='pl-top'><div class='pl-h'>{PARTNER_NAME} 실시간 배정 요청</div>"
+        st.markdown(f"<div class='pl-top'><div class='pl-h'>연계 복지관 실시간 배정 요청</div>"
                     + (f"<div class='pl-n'>오늘 자동 접수 <b>{len(rows)}건</b></div></div>"
                        + "<div class='pl-list'>" + "".join(item_html(r, _enames) for r in reversed(rows)) + "</div>" if rows
                        else "<div class='pl-n'>오늘 자동 접수 없음</div></div>"), unsafe_allow_html=True)
@@ -1042,7 +1047,7 @@ def _received_table(recv: list[dict]) -> None:
             st.info("이 경로로 들어온 요청이 없습니다.")
             return
         st.dataframe(pd.DataFrame([{
-            "들어온 시각": r["requested_at"][11:16],
+            "접수시간": r["requested_at"][11:16],
             "접수 경로": r["channel"],
             "요청": r["request_id"], "어르신": elder_label(r["beneficiary_id"], _enames),
             "서비스": SERVICE_KO.get(r["service_type"], r["service_type"]) + (" · 높음" if r["priority"] >= 2 else ""),
@@ -1242,7 +1247,7 @@ with st.container(border=True, key="req_list"):
                 st.caption("'누구도 맡을 수 없음'이면 근무·휴게 규칙상 어느 돌보미도 할 수 없는 요청입니다. "
                            "시간 바꾸기, 다른 날, 다른 기관·가족 연결, 그날 근무 바꾸기 중에서 정해 주세요.")
             if r["status"] != STATUS_CONFIRMED:
-                st.button(f"{date} 배정·승인에서 처리하기", key="go_detail",
+                st.button(f"{date} 매칭|돌봄·배정에서 처리하기", key="go_detail",
                           on_click=_go_decide if r["status"] == STATUS_UNASSIGNED else _go_day, args=(date,))
 
 

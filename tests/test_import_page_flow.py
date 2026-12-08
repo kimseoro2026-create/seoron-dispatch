@@ -49,8 +49,9 @@ def test_sample_import_review_and_day_calc(_temp_store):
     # 하루 배정 비교에서 그 날짜를 고르면 가져온 요청이 계산에 들어간다(위반 0)
     day = AppTest.from_file(str(ROOT / "app" / "day_compare.py"), default_timeout=180)
     day.run()
-    day.sidebar.selectbox[0].set_value("2026-11-24").run()
+    day.selectbox(key="dc_date").set_value("2026-11-24").run()
     assert not day.exception, [e.message for e in day.exception]
-    assert any("직접 넣은 요청 4건" in m.value for m in day.markdown)
-    # 그날 결과의 검증 문구(30일 실험 표는 '효과 요약' 화면으로 옮겨 여기에는 없다)
-    assert any("위반 0건" in m.value for m in day.caption)
+    from tests._day_helpers import frame, kpis
+    assert (frame(day, "직접 넣은 요청")["직접 넣은 요청"] == "예").sum() == 4
+    assert kpis(day)["규칙 위반"][0] == 0                  # 별도 검증기로 다시 검사한 위반 수
+

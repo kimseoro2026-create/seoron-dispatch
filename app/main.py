@@ -2,7 +2,7 @@
 
 Streamlit Cloud 의 Main file 은 이 파일(app/main.py)이다. 메뉴는 네 묶음이다.
   오늘 운영   오늘의 현황(status_board) · 돌봄 요청(request_intake: 요청 목록 + 양식 + 메모 + CSV)
-              · 배정·승인(day_compare) · 취소·지연 대응(events)
+              · 매칭|돌봄·배정(day_compare) · 취소·지연 대응(events)
   인력        인력·근무(people: workers + worker_schedule) · 지원자 리스트(applicants)
   효과·리포트 효과 요약(effect_summary) · 부족 자원·비용(shortage_report) · 실험실(lab)
   설정        데이터 연결·출처(sources)
@@ -47,7 +47,7 @@ menu = {
     "오늘 운영": [
         ("status_board.py", "오늘의 현황", ":material/home:", {"default": True}),
         ("request_intake.py", "돌봄 요청", ":material/inbox:", {}),
-        ("day_compare.py", "배정·승인", ":material/event_available:", {}),
+        ("day_compare.py", "매칭|돌봄·배정", ":material/event_available:", {}),
         ("events.py", "취소·지연 대응", ":material/sync_problem:", {}),
         ("my_activity.py", "내 활동 기록", ":material/history:", {"visibility": "hidden"}),   # 왼쪽 위 이름을 눌러 연다
     ],
@@ -117,7 +117,7 @@ def _live_popups() -> None:
                     seen_r.update(x["request_id"] for x in reqs)       # 새 요청이 오면 다시 뜬다
                     st.rerun(scope="fragment")
                 st.markdown(f"<div class='pp-h'>실시간 돌봄요청 접수 알림</div>"
-                            f"<div class='pp-f'>{PARTNER_NAME} 자동 접수"
+                            f"<div class='pp-f'>{r.get('partner') or PARTNER_NAME} 자동 접수"
                             + (f" · 남은 알림 {len(reqs) - 1}건" if len(reqs) > 1 else "") + "</div>"
                             + item_html(r, elder_names(store)), unsafe_allow_html=True)
                 x, y = st.columns([1.3, 1])

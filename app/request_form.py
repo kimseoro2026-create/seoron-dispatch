@@ -103,7 +103,7 @@ def _step(i: int, title: str):
 
 
 st.markdown("""<style>
-[class*='st-key-rfstep'] {position:relative;margin-left:46px;overflow:visible !important;border-radius:10px;
+[class*='st-key-rfstep'] {position:relative;margin-left:46px;width:calc(100% - 46px) !important;box-sizing:border-box;overflow:visible !important;border-radius:10px;
   border:1px solid #d8dbe2 !important;background:#fff;}
 [class*='st-key-rfstep']::before {position:absolute;left:-47px;top:10px;width:30px;height:30px;border-radius:50%;
   display:flex;align-items:center;justify-content:center;font-weight:700;font-size:0.9rem;box-sizing:border-box;}
@@ -121,7 +121,7 @@ st.markdown("""<style>
 .rf-tip .bx {visibility:hidden;opacity:0;position:absolute;z-index:1000;left:0;top:130%;width:300px;background:#1f2937;
   color:#fff;font-size:0.8rem;font-weight:400;line-height:1.5;padding:9px 11px;border-radius:8px;}
 .rf-tip:hover .bx {visibility:visible;opacity:1;}
-[data-testid='stHorizontalBlock']:has(> [data-testid='stColumn'] .st-key-rf_final) {margin-left:46px;align-items:stretch;}
+[data-testid='stHorizontalBlock']:has(> [data-testid='stColumn'] .st-key-rf_final) {margin-left:46px;width:calc(100% - 46px) !important;align-items:stretch;}
 div.st-key-rf_preview {border:1px solid #d8dbe2;border-radius:10px;padding:14px 16px;background:#fff;height:100%;}
 div.st-key-rf_final {height:100%;border:2px solid #1b2a55;border-radius:10px;padding:16px 18px;background:#fff;}
 .rf-fh {font-size:1.1rem;font-weight:800;color:#1b2a55;margin-bottom:4px;}

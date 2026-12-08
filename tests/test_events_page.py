@@ -3,6 +3,8 @@ from pathlib import Path
 
 import pytest
 
+from tests._day_helpers import approve_all
+
 ROOT = Path(__file__).resolve().parent.parent
 pytestmark = pytest.mark.skipif(not (ROOT / "data" / "processed" / "requests.csv").exists(),
                                 reason="생성 데이터 없음")
@@ -19,9 +21,8 @@ def test_cancel_flow(_temp_store):
 
     day = AppTest.from_file(str(ROOT / "app" / "day_compare.py"), default_timeout=180)
     day.run()
-    day.sidebar.selectbox[0].set_value(DATE).run()
-    _btn(day, "모두 수락으로 채우기").click().run()
-    _btn(day, "승인 적용").click().run()
+    day.selectbox(key="dc_date").set_value(DATE).run()
+    approve_all(day)
     s = Store(_temp_store)
     conf = s.confirmed(DATE)
     target = next(c for c in sorted(conf, key=lambda c: -c["arrive_min"]) if c["arrive_min"] >= 660)

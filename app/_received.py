@@ -11,9 +11,12 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
-PARTNER_NAME = "동탄노인복지관"
+# 연계 복지관(가상 권역 안 이름). 자동 접수 요청은 payload 'partner' 에 어느 복지관인지 적어 온다.
+# 적혀 있지 않은 예전 요청은 첫 복지관으로 본다(2026-12-08 사용자 요청: 동탄 한 곳 → 여러 곳).
+PARTNERS = ("동탄노인복지관", "병점노인복지관", "봉담노인복지관", "향남노인복지관")
+PARTNER_NAME = PARTNERS[0]
 PARTNER_SOURCE = "partner"
-CH_AUTO = f"연계 복지관({PARTNER_NAME}) 자동 접수"
+CH_AUTO = "연계 복지관 자동 접수"
 CH_MANUAL = "수동 접수"
 
 
@@ -40,12 +43,23 @@ def received_on(store, data_dir: Path, day: str) -> list[dict]:
                                 "service_type": pl.get("service_type", ""), "priority": int(pl.get("priority") or 1),
                                 "service_date": q["service_date"], "requested_at": at,
                                 "start_min": pl.get("earliest_start_min"), "store_status": q["status"],
-                                "channel": CH_AUTO if q["source"] == PARTNER_SOURCE else CH_MANUAL}
+                                "channel": CH_AUTO if q["source"] == PARTNER_SOURCE else CH_MANUAL,
+                                "partner": (pl.get("partner") or PARTNERS[0]) if q["source"] == PARTNER_SOURCE else ""}
     return sorted(out.values(), key=lambda r: (r["requested_at"], r["request_id"]))
 
 
 SERVICE_KO = {"hospital_escort": "병원동행", "household_support": "가사지원"}
 _WEEK = "월화수목금토일"
+
+
+def partner_counts(rows: list[dict]) -> dict[str, int]:
+    """복지관별 자동 접수 건수(등록된 복지관은 0건도 보인다)."""
+    out = {p: 0 for p in PARTNERS}
+    for r in rows:
+        if r.get("channel") == CH_AUTO:
+            p = r.get("partner") or PARTNERS[0]
+            out[p] = out.get(p, 0) + 1
+    return out
 
 
 def when_text(r: dict) -> str:

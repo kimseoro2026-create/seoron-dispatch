@@ -22,7 +22,7 @@ import streamlit as st
 
 from app._names import elder_label, elder_names
 from app._request_card import CSS as CARD_CSS, card_html, request_fields
-from app._received import CH_AUTO, PARTNER_NAME, SERVICE_KO, _csv_requests, received_on, when_text
+from app._received import CH_AUTO, PARTNERS, SERVICE_KO, _csv_requests, partner_counts, received_on, when_text
 from app._today import today_str
 from store import Store
 from store.status import (STATUS_CANCELLED, STATUS_CONFIRMED, STATUS_NEEDS_REVIEW, STATUS_NOT_RUN,
@@ -54,7 +54,9 @@ if _goto:
     ss["rl_state"] = STATES[0]
     if _goto.get("focus"):           # 요청 접수에서 막 넣은 요청: 표에서 골라 두고 알림을 한 번 보여 준다
         ss["rl_focus"] = _goto["focus"]
+        ss["rl_fresh"] = _goto["focus"]          # 목록에서 색으로 표시할 '방금 접수한' 요청
         ss["rl_notice"] = _goto.get("notice", "")
+        ss["rl_sort"] = SORTS[0]                 # 최근 접수 순으로 두어 맨 위에 보이게 한다
         ss.pop(f"rl_table_{ss['rl_view']}_{STATES[0]}", None)
 ss.setdefault("rl_view", VIEWS[0])
 ss.setdefault("rl_route", ROUTES[0])
@@ -112,7 +114,8 @@ review_all = [{"request_id": q["request_id"], "beneficiary_id": (q["payload"] or
                "priority": int((q["payload"] or {}).get("priority") or 1), "service_date": q["service_date"],
                "requested_at": str((q["payload"] or {}).get("requested_at") or q["updated_at"] or ""),
                "start_min": (q["payload"] or {}).get("earliest_start_min"), "store_status": q["status"],
-               "channel": CH_AUTO if q["source"] == "partner" else "수동 접수"}
+               "channel": CH_AUTO if q["source"] == "partner" else "수동 접수",
+               "partner": ((q["payload"] or {}).get("partner") or PARTNERS[0]) if q["source"] == "partner" else ""}
               for q in store.requests() if q["status"] in REVIEW]
 
 view = ss["rl_view"]
@@ -162,11 +165,18 @@ st.markdown("""<style>
 .rl-kp .v {font-size:1.6rem;font-weight:600;color:#1f2937;line-height:1.3;}
 .rl-kp .v small {font-size:0.95rem;font-weight:500;margin-left:2px;}
 .rl-kp .s {font-size:0.78rem;color:#5b6475;}
+.rl-kp .row {display:flex;justify-content:space-between;gap:10px;}
+.rl-pc {font-size:0.78rem;color:#5b6475;line-height:1.55;text-align:right;white-space:nowrap;}
+.rl-pc b {color:#0f6e56;font-weight:700;margin-left:4px;}
+.rl-pc .z b {color:#9aa1ad;}
+.rl-from {display:inline-block;font-size:0.8rem;font-weight:600;color:#085041;background:#e1f5ee;
+  border:1px solid #9fe1cb;border-radius:6px;padding:1px 8px;margin-left:8px;vertical-align:2px;}
+.rl-pt {display:inline-block;font-size:0.72rem;color:#085041;background:#e1f5ee;border-radius:6px;padding:0 6px;margin-left:4px;}
 .rl-dot {color:#0f6e56;}
 .st-key-rl_more button {padding:0 !important;min-height:0 !important;margin-top:-30px;margin-left:13px;}
 .st-key-rl_more button p {font-size:0.78rem !important;color:#5b6475 !important;}
 .st-key-rl_live {border:1px solid #d8dbe2 !important;border-top:3px solid #1d9e75 !important;border-radius:0 0 12px 12px !important;background:#fff;}
-.rl-lh {font-size:1rem;font-weight:700;color:#04342c;}
+.rl-lh {font-size:1rem;font-weight:700;color:#04342c;white-space:nowrap;}   /* 제목은 늘 한 줄 */
 .rl-ln {font-size:0.82rem;color:#0f6e56;margin-bottom:4px;}
 .rl-dt {background:#f4fbf8;border-radius:8px;padding:10px 12px;font-size:0.85rem;color:#1f2937;line-height:1.75;}
 .rl-dt .tm {color:#0f6e56;font-size:0.8rem;}
@@ -182,8 +192,8 @@ div.st-key-rl_live [data-testid='stColumn'] [data-testid='stVerticalBlock'] {gap
 div.st-key-rl_live [data-testid='stHorizontalBlock'] {flex-wrap:wrap !important;row-gap:12px;}
 div.st-key-rl_live [data-testid='stColumn']:has([class*='st-key-rl_go']) {flex:0 0 auto !important;min-width:0 !important;display:flex;justify-content:flex-end;}   /* 카드가 좁으면 위아래로 */
 div.st-key-rl_live [data-testid='stColumn'] {flex:1 1 240px !important;min-width:240px !important;}
-div.st-key-rl_live [data-testid='stColumn']:has(.rl-lh) {flex:1 1 0 !important;min-width:0 !important;}
-div.st-key-rl_live [data-testid='stHorizontalBlock']:has(.rl-lh) {flex-wrap:nowrap !important;}
+div.st-key-rl_live [data-testid='stColumn']:has(.rl-lh) {flex:1 0 auto !important;min-width:max-content !important;}
+div.st-key-rl_live [data-testid='stHorizontalBlock']:has(.rl-lh) {flex-wrap:wrap !important;row-gap:6px;}   /* 자리가 모자라면 단추가 제목 아래로 */
 div.st-key-rl_live [data-testid='stColumn']:first-child [data-testid='stVerticalBlock'] {gap:0.5rem;}
 .st-key-rl_live [class*='st-key-rl_go'] button, .st-key-rl_detail [class*='st-key-rl_go'] button {background:#fff !important;border:1px solid #1f2a44 !important;}
 .st-key-rl_live [class*='st-key-rl_go'] button p, .st-key-rl_detail [class*='st-key-rl_go'] button p {color:#1f2a44 !important;font-size:0.82rem !important;}
@@ -193,8 +203,13 @@ div.st-key-rl_live [data-testid='stColumn']:first-child [data-testid='stVertical
 k1, k2, k3, k4 = st.columns(4)
 k1.markdown(f"<div class='rl-kp' style='border-left-color:#1f2a44'><div class='k'>오늘 들어온 요청</div>"
             f"<div class='v'>{len(recv_today)}<small>건</small></div></div>", unsafe_allow_html=True)
-k2.markdown(f"<div class='rl-kp' style='border-left-color:#1d9e75'><div class='k'><span class='rl-dot'>●</span> 동탄 자동 접수</div>"
-            f"<div class='v'>{n_auto}<small>건</small></div></div>", unsafe_allow_html=True)
+_pc = partner_counts(recv_today)
+_pc_html = "".join(f"<div class='{'' if v else 'z'}'>{html.escape(p.replace('노인복지관', ''))}<b>{v}</b></div>"
+                   for p, v in _pc.items())
+k2.markdown(f"<div class='rl-kp' style='border-left-color:#1d9e75'><div class='row'><div>"
+            f"<div class='k'><span class='rl-dot'>●</span> 자동 접수</div>"
+            f"<div class='v'>{n_auto}<small>건</small></div></div><div class='rl-pc'>{_pc_html}</div></div></div>",
+            unsafe_allow_html=True)
 k3.markdown(f"<div class='rl-kp' style='border-left-color:#b4b2a9'><div class='k'>수동 접수</div>"
             f"<div class='v'>{len(recv_today) - n_auto}<small>건</small></div><div class='s'>{html.escape(_man_txt)}</div></div>",
             unsafe_allow_html=True)
@@ -216,7 +231,9 @@ if _note:
                 "border-right:1px solid #d8dbe2;border-bottom:1px solid #d8dbe2;padding:9px 14px;margin-bottom:6px;"
                 f"font-size:0.95rem;color:#1f2937'><b style='color:#0f6e56'>접수했습니다</b> · {html.escape(_note)}</div>",
                 unsafe_allow_html=True)
-left, right = st.columns([1.65, 1], gap="medium")
+_has_live = any(r["channel"] == CH_AUTO for r in recv_today)
+# 실시간 요청이 없으면 오른쪽 상자는 제목만 보이므로 좁게, 남는 자리는 목록에 준다.
+left, right = st.columns([1.65, 1] if _has_live else [2.7, 1], gap="medium")
 
 with left:
     f1, f2, f3 = st.columns([2.2, 1.6, 1.4], vertical_alignment="bottom")
@@ -242,6 +259,8 @@ with left:
         rows.sort(key=lambda r: (-r["priority"], r["requested_at"]), reverse=False)
     else:
         rows.sort(key=lambda r: (r["requested_at"], r["request_id"]), reverse=True)
+    # 방금 접수한 요청은 정렬과 관계없이 맨 위에 둔다(잘 쌓였는지 바로 보이게)
+    rows.sort(key=lambda r: r["request_id"] != ss.get("rl_fresh"))
 
     picked = None
     if not rows:
@@ -249,8 +268,9 @@ with left:
                 if state == STATES[0] else f"‘{state}’ 요청이 없습니다.")
     else:
         df = pd.DataFrame([{
-            "들어온": (r["requested_at"][11:16] if r["requested_at"][:10] == today
-                     else f"{_short(r['requested_at'][:10])} {r['requested_at'][11:16]}"),
+            "접수시간": ("방금 · " if r["request_id"] == ss.get("rl_fresh") else "")
+                        + (r["requested_at"][11:16] if r["requested_at"][:10] == today
+                           else f"{_short(r['requested_at'][:10])} {r['requested_at'][11:16]}"),
             "경로": ("● 자동" if r["channel"] == CH_AUTO else route_of(r)),
             "어르신 · 서비스": f"{elder_label(r['beneficiary_id'], _enames)} · "
                           + SERVICE_KO.get(r["service_type"], r["service_type"]),
@@ -265,7 +285,14 @@ with left:
                 return ["color:#0f6e56" if v.startswith("●") else "color:#5b6475" for v in col]
             return [""] * len(col)
 
-        ev = st.dataframe(df.style.apply(_color), hide_index=True, width="stretch", on_select="rerun",
+        _fresh = [i for i, r in enumerate(rows) if r["request_id"] == ss.get("rl_fresh")]
+
+        def _mark(row: pd.Series) -> list[str]:
+            # 방금 접수한 줄: 연한 초록 바탕 + 굵은 글씨(표 안에서는 테두리를 그릴 수 없어 바탕색으로 표시)
+            on = row.name in _fresh
+            return ["background-color:#e1f5ee;font-weight:700;color:#0f3d30" if on else "" for _ in row]
+
+        ev = st.dataframe(df.style.apply(_color).apply(_mark, axis=1), hide_index=True, width="stretch", on_select="rerun",
                           selection_mode=["single-row", "single-cell"], key=f"rl_table_{view}_{state}",
                           height=min(35 * (len(df) + 1) + 3, 460))
         # 체크칸(줄 고르기)과 줄의 글자(칸 고르기) 둘 다 펼친다. 둘 다 남아 있으면 방금 바뀐 쪽을 따른다.
@@ -282,6 +309,8 @@ with left:
         ss["rl_prev_sel"] = (_rows, _cells)
         if sel:
             ss.pop("rl_focus", None)
+            if rows[sel[0]]["request_id"] != ss.get("rl_fresh"):
+                ss.pop("rl_fresh", None)          # 다른 줄을 고르면 '방금 접수' 표시를 거둔다(다음 그림부터)
         elif ss.get("rl_focus"):
             hit = [i for i, r in enumerate(rows) if r["request_id"] == ss["rl_focus"]]
             sel = hit[:1]
@@ -309,7 +338,8 @@ def _detail_html(r: dict) -> str:
     span = ""
     if row.get("earliest_start_min") is not None and row.get("latest_start_min") is not None:
         span = f" · {_hhmm(row['earliest_start_min'])}~{_hhmm(row['latest_start_min'])} 사이 시작"
-    return (f"<div class='rl-dt'><div class='tm'>{html.escape(r['requested_at'][11:16])} 받음 · {html.escape(r['request_id'])}</div>"
+    return (f"<div class='rl-dt'><div class='tm'>{html.escape(r['requested_at'][11:16])} 받음 · {html.escape(r['request_id'])}"
+            + (f"<span class='rl-pt'>{html.escape(r['partner'])}</span>" if r.get("partner") else "") + "</div>"
             f"<div class='nm'>{html.escape(elder_label(r['beneficiary_id'], _enames))} · "
             f"{SERVICE_KO.get(r['service_type'], r['service_type'])}</div>"
             f"<div>돌봄하는 날 {html.escape(when_text(r).split(' ')[0])}{span}</div>"
@@ -323,7 +353,7 @@ def _detail_buttons(r: dict, where: str) -> None:
         if not r["request_id"].startswith("가져옴-"):      # CSV 자료 불러오기 탭은 뺐다(2026-12-08)
             st.button("확인하러 가기", key=f"rl_go_fix_{where}", on_click=_go_tab, args=("상담 메모 붙여넣기",))
     elif status_of(r) not in ("-", SHOW[STATUS_CANCELLED]):
-        st.button("배정·승인으로", key=f"rl_go_day_{where}", on_click=_go_day, args=(r["service_date"],))
+        st.button("매칭|돌봄·배정으로", key=f"rl_go_day_{where}", on_click=_go_day, args=(r["service_date"],))
 
 
 with left:
@@ -348,7 +378,10 @@ with right:
         cur = (ss.get("rl_live_pick") if ss.get("rl_live_pick") in ids else ids[0]) if ids else None
         one = autos[ids.index(cur)] if cur else None
         h_l, h_r = st.columns([3, 1.3], vertical_alignment="center", gap="small")   # 제목 | 고른 요청 단추(오른쪽)
-        h_l.markdown(f"<div class='rl-lh'>{PARTNER_NAME} 실시간 요청</div>"
+        # 어느 연계 복지관인지 제목 옆에 적는다: 보고 있는 요청의 복지관, 요청이 없으면 기본 연계 복지관(동탄)
+        _pname = (one.get("partner") if one is not None else "") or PARTNERS[0]
+        _from = f"<span class='rl-from'>{html.escape(_pname)}</span>"
+        h_l.markdown(f"<div class='rl-lh'>연계 복지관 실시간 요청{_from}</div>"
                      f"<div class='rl-ln'>오늘 자동 접수 {len(autos)}건"
                      + (f" · 마지막 {autos[0]['requested_at'][11:16]}" if autos else "") + "</div>", unsafe_allow_html=True)
         if one is not None:
@@ -364,7 +397,8 @@ with right:
                 for r in autos:
                     if r["request_id"] == cur:
                         continue
-                    label = (f"{r['requested_at'][11:16]}  {elder_label(r['beneficiary_id'], _enames)} · "
+                    label = (f"{r['requested_at'][11:16]}  {(r.get('partner') or '').replace('노인복지관', '')} · "
+                             f"{elder_label(r['beneficiary_id'], _enames)} · "
                              f"{SERVICE_KO.get(r['service_type'], r['service_type'])} · {_short(r['service_date'])}")
                     st.button(label, key=f"rl_pick_{r['request_id']}", on_click=ss.__setitem__, width="stretch",
                               args=("rl_live_pick", r["request_id"]))

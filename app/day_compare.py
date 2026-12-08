@@ -1,16 +1,19 @@
-"""서로ON 돌봄배정 AI — 배정·승인 페이지. app/main.py 가 이 파일을 페이지로 띄운다.
+"""서로ON 돌봄배정 AI — 돌봄 매칭 페이지(예전 이름 '배정·승인'). app/main.py 가 이 파일을 페이지로 띄운다.
 
-기능:
-  - 날짜·방식(신청순·근거리·최적화) 선택
-  - 인력별 타임라인 (이동·서비스·휴게 구분)
-  - 세 방식 비교표
-  - 미배정 목록과 사유
+2026-12-08 사용자 결정으로 탭 4개(폴더 탭 모양, 매칭 결과가 맨 앞).
+  매칭 결과      그날 모든 결과. 상태(확정·승인 기다림·매칭 불가)로 거르고 날짜·거리·AI 매칭·긴급순으로 정렬
+  매칭하기       기준(AI 최적화·근거리·신청순)과 매칭 갱신, 매칭된 요청과 이유, 돌보미별 하루 일정,
+                 매칭 안 된 요청과 이유(확인됨·추정), 직접 매칭
+  승인하기       표에서 수락·거부·보류를 정해 승인 적용, 돌보미 바꾸기(규칙 지키는 돌보미만), 확정 해제
+  매칭 불가 처리 처리 전·처리함, 처리 방법을 골라 기록, 처리 기록(날짜·남긴 사람·처리별)
 
-"가상 데이터 기반 실험" 을 상단에 표시하고 데이터 출처(estimate / osrm / mock)를 보여준다.
-모든 숫자는 엔진·기준선 계산에서 나온다. 화면에서 직접 수치를 만들지 않는다.
+모든 숫자는 엔진·기준선·검증기 계산에서 나온다. 화면에서 직접 수치를 만들지 않는다.
+직접 매칭·돌보미 바꾸기도 검증기로 시험한 돌보미만 고를 수 있고, 승인할 때 그날 전체를 다시 검사한다.
 """
 from __future__ import annotations
 
+import hashlib
+import html
 import json
 import sys
 from pathlib import Path
@@ -25,35 +28,54 @@ import pandas as pd
 import streamlit as st
 
 from app._auth import actor_input, field_mode
+from app._names import elder_label, elder_names, worker_label, worker_names  # noqa: E402
 from app._ui import violation_frame  # noqa: E402
 from store import Store
 
 # 운영 데이터 저장소: 확인된 요청 카드, 계산 실행 기록, 승인. 새로고침·다른 화면에서도 같은 값을 본다.
 _store = Store()
+DATA = ROOT / "data" / "processed"
+FIELD = field_mode()
+TABS = ["매칭 결과", "매칭하기", "승인하기", "매칭 불가 처리"]
+ALGOS = ["AI 최적화", "근거리", "신청순"]
+
+st.markdown("""<style>
+.dm-date {font-size:1.35rem;font-weight:700;color:#1f2937;}
+.dm-pill {display:inline-block;font-size:0.75rem;border-radius:6px;padding:1px 8px;margin-left:8px;background:#e6f1fb;color:#0c447c;}
+.dm-kp {border:1px solid #d8dbe2;border-left:4px solid;border-radius:10px;padding:8px 12px;background:#fff;}
+.dm-kp .k {font-size:0.82rem;color:#5b6475;}
+.dm-kp .v {font-size:1.5rem;font-weight:600;color:#1f2937;line-height:1.3;}
+.dm-kp .v small {font-size:0.9rem;font-weight:500;margin-left:2px;}
+.dm-kp .s {font-size:0.76rem;color:#5b6475;}
+.dm-tip {position:relative;display:inline-flex;align-items:center;justify-content:center;width:17px;height:17px;margin-left:5px;
+  border-radius:50%;background:#eef0f3;color:#5b6475;font-size:0.7rem;font-weight:700;cursor:help;vertical-align:middle;}
+.dm-tip .bx {visibility:hidden;opacity:0;position:absolute;z-index:1000;left:0;top:130%;width:280px;background:#1f2937;color:#fff;
+  font-size:0.78rem;font-weight:400;line-height:1.5;padding:8px 10px;border-radius:8px;text-align:left;white-space:normal;}
+.dm-tip:hover .bx {visibility:visible;opacity:1;}
+.dm-h {font-size:1rem;font-weight:700;color:#1f2937;margin:2px 0 4px;}
+.dm-mt {width:100%;border-collapse:collapse;font-size:0.88rem;margin:4px 0 2px;}
+.dm-mt td {padding:6px 10px;border-bottom:1px solid #eef0f3;color:#1f2937;vertical-align:top;}
+.dm-mt td.lb {color:#374151;width:34%;white-space:nowrap;}
+.dm-mt td.v {font-weight:600;}
+.dm-cat {display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:middle;}
+</style>""", unsafe_allow_html=True)
 
 
-st.title("배정·승인")
-st.caption("고른 날짜의 요청을 AI가 인력에게 나눠 맡기는 안을 만들고, 담당자가 확인해 승인합니다. "
-           "위에서 아래로 ① 결과 보기 → ② 일정 확인 → ③ 승인 순서로 쓰면 됩니다.")
-st.markdown(
-    "<div style='display:flex;gap:6px;flex-wrap:wrap;font-size:0.85rem;margin:2px 0 10px;'>"
-    "<span style='padding:2px 10px;border:1px solid rgba(128,128,128,.4);border-radius:6px;'>① 결과 — AI 배정안</span>"
-    "<span style='padding:2px 10px;border:1px solid rgba(128,128,128,.4);border-radius:6px;'>② 확인 — 일정·못 맡은 요청</span>"
-    "<span style='padding:2px 10px;border:1px solid rgba(128,128,128,.4);border-radius:6px;'>③ 승인 — 담당자 확정</span>"
-    "</div>", unsafe_allow_html=True)
+def _tip(text: str) -> str:
+    """물음표에 마우스를 올리면 뜨는 짧은 설명(음슴체)."""
+    return f"<span class='dm-tip'>?<span class='bx'>{html.escape(text)}</span></span>"
 
 
 # ── 데이터 로딩 ───────────────────────────────────────────────────────────
 def _data_stamp() -> str:
     """이동시간 행렬 파일(원본 또는 .gz) 수정시각을 캐시 키로 쓴다. 파일이 바뀌면 캐시가 무효화된다."""
-    from planner.data import matrix_path
-    from planner.data import ESCORT_TRAVEL_NAME, escort_mode
-    p = matrix_path(ROOT / "data" / "processed")
-    e = ROOT / "data" / "processed" / ESCORT_TRAVEL_NAME
+    from planner.data import ESCORT_TRAVEL_NAME, escort_mode, matrix_path
+    p = matrix_path(DATA)
+    e = DATA / ESCORT_TRAVEL_NAME
     # 병원동행 수단·구간 표가 바뀌어도 동행 점유시간이 바뀌므로 다시 계산해야 한다
     esc = f"|escort={escort_mode()}:{e.stat().st_mtime if e.exists() else 'none'}"
     # 대중교통 인력 이동 모형이 바뀌면 그 인력들의 이동시간이 바뀐다
-    wm = ROOT / "data" / "processed" / "worker_transit_model.json"
+    wm = DATA / "worker_transit_model.json"
     wkm = f"|wmodel={wm.stat().st_mtime if wm.exists() else 'none'}"
     return (f"{p.name}:{p.stat().st_mtime}" if p else "missing") + esc + wkm
 
@@ -61,39 +83,33 @@ def _data_stamp() -> str:
 @st.cache_data(show_spinner="데이터 불러오는 중…")
 def _load_travel(stamp: str):  # stamp 는 캐시 키 역할, 실제로 사용하지 않는다
     from planner.data import load_travel
-    return load_travel(ROOT / "data" / "processed")
+    return load_travel(DATA)
 
 
-@st.cache_data(show_spinner="배정 계산 중…")
+@st.cache_data(show_spinner="매칭 중…")
 def _run(date: str, algo: str, stamp: str, inputs_json: str = "{}", locked_json: str = "[]"):
     # inputs_json: 저장소 값(확인된 추가 요청·취소·인력 설정·그날 근무, Store.day_inputs). 캐시 키가 되도록 JSON 문자열로 받는다.
-    import json
     from planner.data import load_day
+    from planner.locked import plan_with_locks
     from planner.optimize import optimize
     from verifier import verify
 
     # travel=None 으로 두면 load_day 가 그날 필요한 노드만으로 행렬을 만든다.
-    # 전체 519,120구간 대신 70개 노드(~4,900구간)만 계산하므로 훨씬 빠르다.
-    inst = load_day(ROOT / "data" / "processed", date, travel=None, **json.loads(inputs_json))
+    inst = load_day(DATA, date, travel=None, **json.loads(inputs_json))
     instance = inst.as_instance()
     # 확정 일정 잠금(FR-20): 확정된 배정은 인력·도착 시각을 그대로 두고 나머지만 계산한다. 세 방식 모두.
     locked = json.loads(locked_json)
-    from planner.locked import plan_with_locks
-
     if algo == "신청순":
         r = plan_with_locks(instance, locked, "request_order")
-        assignments = r.assignments
-        unassigned  = [u.as_dict() for u in r.unassigned]
+        assignments, unassigned = r.assignments, [u.as_dict() for u in r.unassigned]
         meta = {"status": "feasible", "solve_seconds": None, "config": {}}
     elif algo == "근거리":
         r = plan_with_locks(instance, locked, "nearest")
-        assignments = r.assignments
-        unassigned  = [u.as_dict() for u in r.unassigned]
+        assignments, unassigned = r.assignments, [u.as_dict() for u in r.unassigned]
         meta = {"status": "feasible", "solve_seconds": None, "config": {}}
     else:
         r = optimize(instance, time_limit_sec=8, locked=locked)
-        assignments = r.assignments
-        unassigned  = r.unassigned
+        assignments, unassigned = r.assignments, r.unassigned
         meta = {"status": r.status, "solve_seconds": r.solve_seconds,
                 # AT-20: Routing 은 단일 스레드지만 시간 제한으로 멈추므로 컴퓨터 속도에 따라 결과가 달라질 수 있다
                 "config": {"time_limit_sec": 8, "lock_confirmed": bool(locked), "seed": 42, "search_threads": 1,
@@ -106,36 +122,23 @@ def _run(date: str, algo: str, stamp: str, inputs_json: str = "{}", locked_json:
 
 @st.cache_data(show_spinner=False)
 def _day_requests(day: str, inputs_json: str) -> list[tuple[str, str]]:
-    """그날 요청 (ID, 서비스) 목록 — 계산 범위 고르기용(이동시간 없이 가볍게)."""
+    """그날 요청 (ID, 서비스) 목록 — 매칭 범위 고르기용(이동시간 없이 가볍게)."""
     from planner.data import load_day
-    inst = load_day(ROOT / "data" / "processed", day, travel={}, **json.loads(inputs_json))
+    inst = load_day(DATA, day, travel={}, **json.loads(inputs_json))
     return [(r["request_id"], r["service_type"]) for r in inst.requests]
 
 
 @st.cache_data(show_spinner=False)
 def _dates():
     from planner.data import operating_dates
-    return operating_dates(ROOT / "data" / "processed")
-
-
-@st.cache_data(show_spinner=False)
-def _source():
-    try:
-        s = json.loads((ROOT / "data" / "processed" / "summary.json").read_text(encoding="utf-8"))
-        return s.get("assumption_note", "")
-    except Exception:
-        return ""
+    return operating_dates(DATA)
 
 
 @st.cache_data(show_spinner=False)
 def _matrix_source(stamp: str):  # stamp 는 캐시 키 역할
-    """이동시간 출처. travel_matrix.csv 가 없으면 추정 행렬을 쓰므로 'estimate' 다.
-
-    파일이 없는데 unknown 이라고 적으면, 실제로는 추정값을 쓰면서 출처를 숨기는 셈이 된다
-    (CLAUDE.md 절대원칙 3: 대략값은 estimate 로 표시한다).
-    """
+    """이동시간 출처. travel_matrix.csv 가 없으면 추정 행렬을 쓰므로 'estimate' 다(CLAUDE.md 원칙 3)."""
     from planner.data import matrix_path
-    path = matrix_path(ROOT / "data" / "processed")
+    path = matrix_path(DATA)
     if path is None:
         return "estimate"
     try:
@@ -149,32 +152,27 @@ def _matrix_source(stamp: str):  # stamp 는 캐시 키 역할
 def _escort_status(day: str, inputs_json: str, stamp: str) -> dict:
     """그날 병원동행 구간이 대중교통·도보·자동차 대체 중 무엇으로 계산됐는지(planner 와 같은 표를 센다)."""
     from planner.data import escort_travel_status, load_day
-    inst = load_day(ROOT / "data" / "processed", day, travel={}, **json.loads(inputs_json))
-    return escort_travel_status(inst.requests, ROOT / "data" / "processed")
+    inst = load_day(DATA, day, travel={}, **json.loads(inputs_json))
+    return escort_travel_status(inst.requests, DATA)
 
 
 def _escort_words(es: dict) -> str:
     if not es["legs"]:
-        return "병원동행 이동: 이 날짜에 병원동행 요청이 없습니다."
+        return "병원동행 이동: 이 날짜에 병원동행 요청이 없음"
     if es["mode"] != "transit":
-        return f"병원동행 이동: **자동차 가정**(설정 escort_travel.default_mode=car) · {es['legs']}구간"
+        return f"병원동행 이동: 자동차 가정 · {es['legs']}구간"
     bits = [f"대중교통(ODsay) {es['transit']}", f"700m 이내 도보 {es['walk']}"]
     if es["car_fallback"]:
-        bits.append(f"**자동차 시간으로 대체 {es['car_fallback']}**(대중교통 조회 안 됨)")
-    return (f"병원동행 이동: **대중교통 기본** · {es['legs']}구간 중 " + " · ".join(bits)
-            + " · 대중교통은 출발 시각 기준 없음(ODsay)")
+        bits.append(f"자동차 시간으로 대체 {es['car_fallback']}(대중교통 조회 안 됨)")
+    return f"병원동행 이동: 대중교통 기본 · {es['legs']}구간 중 " + " · ".join(bits)
 
 
 @st.cache_data(show_spinner=False)
 def _raw_sources() -> dict[str, str]:
-    """병원·인구 원천이 실제 API 수집인지 모의(mock)인지 데이터 자체로 판정한다.
-
-    모의 생성기(f0/mock.py)는 병원 ID 를 'MOCK-', 행정동 이름을 '가상동' 으로 만든다.
-    판정할 수 없으면 '확인 불가' 로 둔다(실제라고 가정하지 않는다).
-    """
+    """병원·인구 원천이 실제 API 수집인지 모의(mock)인지 데이터 자체로 판정한다(판정 못 하면 '확인 불가')."""
     out: dict[str, str] = {}
     try:
-        h = pd.read_csv(ROOT / "data" / "processed" / "hospitals.csv")
+        h = pd.read_csv(DATA / "hospitals.csv")
         is_mock = h["hospital_id"].astype(str).str.startswith("MOCK").any()
         out["병원"] = f"모의 데이터 {len(h)}곳" if is_mock else f"심평원 병원기본목록 API {len(h)}곳"
     except Exception:
@@ -188,91 +186,125 @@ def _raw_sources() -> dict[str, str]:
     return out
 
 
-# ── 사이드바 ──────────────────────────────────────────────────────────────
-with st.sidebar:
-    st.header("보기 설정")
-    dates = _dates()
-    if not dates:
-        st.error("data/processed/requests.csv 가 없습니다. python -m f0 all --offline 을 먼저 실행하세요.")
-        st.stop()
-    # 오늘부터 보인다(지난 날짜는 숨김, 12/02 사용자 요청). 요청 접수에서 넘어오면 그 요청 날짜를 미리 고른다.
-    from app._today import from_today
-    dates, _has_future = from_today(dates)
+def _hhmm(m) -> str:
+    m = int(m)
+    return f"{m // 60:02d}:{m % 60:02d}"
+
+
+SERVICE_KO = {"hospital_escort": "병원동행", "household_support": "가사지원"}
+WEEK = "월화수목금토일"
+# FR-24 계산 상태. 기준선은 차례로 채우는 규칙이라 '가능한 배정'(feasible)만 낸다.
+STATUS_KO = {"optimal": "최적 증명", "feasible": "가능한 매칭(제한시간 안 개선)", "timeout": "시간 초과(해 없음)",
+             "infeasible": "해 없음", "no_solution": "해 없음", "error": "계산 오류"}
+REASON_KO = {
+    "TIME_WINDOW_CONFLICT": "시간이 맞는 돌보미 없음", "NO_CAPACITY": "돌보미 일정이 꽉 참",
+    "NO_SKILL_MATCH": "자격 맞는 돌보미 없음", "ROUTE_UNKNOWN": "이동경로 확인 불가",
+    "SOLVER_UNRESOLVED": "매칭 중 못 넣음", "MISSING_REQUIRED": "필수 정보 부족",
+    "BENEFICIARY_BUSY": "같은 어르신의 다른 일정과 시간이 겹침",
+    "QUOTA_EXCEEDED": "이달 지원 시간(가사 32시간·동행 12시간)을 다 씀",
+}
+# 매칭 불가 이유 3가지(색으로 나눔, 2026-12-08 사용자 요청) + 그 밖
+CATS = {"규칙상 불가": ("#e24b4a", "#fcebeb", "#791f1f"),
+        "자리 없음": ("#ef9f27", "#faeeda", "#633806"),
+        "같은 어르신 겹침": ("#7f77dd", "#eeedfe", "#3c3489"),
+        "그 밖": ("#888780", "#f1efe8", "#444441")}
+CAT_TIP = {"규칙상 불가": "근무·휴게·자격 규칙 때문에 누가 맡아도 안 됨",
+           "자리 없음": "다른 일정과 겹쳐 자리가 없음. 돌보미가 더 있으면 가능",
+           "같은 어르신 겹침": "같은 어르신의 다른 일정과 시간이 겹침",
+           "그 밖": "이동경로·필수 정보·월 지원 시간 등"}
+
+
+def _cat(u: dict) -> str:
+    if u.get("certainty") == "verified":
+        return "규칙상 불가"
+    if u.get("cause") == "CAPACITY":
+        return "자리 없음"
+    if u.get("cause") == "PERSON_BUSY" or u.get("reason") == "BENEFICIARY_BUSY":
+        return "같은 어르신 겹침"
+    return "그 밖"
+
+
+# ── 날짜·매칭 조건(왼쪽 바 대신 화면 위) ───────────────────────────────────
+_ss = st.session_state
+dates = _dates()
+if not dates:
+    st.title("매칭|돌봄·배정")
+    st.error("data/processed/requests.csv 가 없습니다. python -m f0 all --offline 을 먼저 실행하세요.")
+    st.stop()
+# 오늘부터 보인다(지난 날짜는 숨김, 12/02 사용자 요청). 다른 화면에서 넘어오면 그 날짜를 미리 고른다.
+from app._today import from_today, today_str  # noqa: E402
+dates, _has_future = from_today(dates)
+_goto = _ss.pop("goto_date", None)
+_focus = _ss.pop("goto_focus", None)            # 오늘의 현황 '처리하기'에서 넘어오면 "decide"
+if _goto in dates:
+    _ss["dc_date"] = _goto
+if _ss.get("dc_date") not in dates:
+    _ss["dc_date"] = dates[0]
+if _focus == "decide":
+    _ss["dm_tab"] = "매칭 불가 처리"
+_tab_next = _ss.pop("dm_tab_next", None)        # 버튼으로 다른 탭으로 넘길 때(탭 위젯을 그리기 전에 바꾼다)
+if _tab_next in TABS:
+    _ss["dm_tab"] = _tab_next
+# 고른 단추를 한 번 더 누르면 선택이 풀린다(None). 그때는 바로 앞에 고른 것을 그대로 둔다.
+for _k, _opts, _dflt in (("dm_tab", TABS, TABS[0]), ("dm_algo", ALGOS, "AI 최적화")):
+    if _ss.get(_k) not in _opts:
+        _ss[_k] = _ss.get(f"{_k}_last") if _ss.get(f"{_k}_last") in _opts else _dflt
+    _ss[f"{_k}_last"] = _ss[_k]
+date = _ss["dc_date"]
+algo = _ss["dm_algo"]
+
+st.title("매칭|돌봄·배정")
+import datetime as dt  # noqa: E402
+_d = dt.date.fromisoformat(date)
+h1, h2, h3 = st.columns([3.2, 1.1, 1.1], vertical_alignment="center")
+h1.markdown(f"<span class='dm-date'>{_d.year}년 {_d.month}월 {_d.day}일 ({WEEK[_d.weekday()]})</span>"
+            + ("<span class='dm-pill'>오늘</span>" if date == today_str() else ""), unsafe_allow_html=True)
+with h2.popover("날짜 바꾸기", width="stretch"):
+    st.selectbox("날짜", dates, key="dc_date")
     if not _has_future:
-        st.caption("운영 기간이 지나 지난 날짜를 보여 줍니다.")
-    _goto = st.session_state.pop("goto_date", None)
-    _focus = st.session_state.pop("goto_focus", None)       # 오늘의 현황 '처리하기'에서 넘어오면 "decide"
-    if _goto in dates:
-        st.session_state["dc_date"] = _goto
-    if st.session_state.get("dc_date") not in dates:
-        st.session_state.pop("dc_date", None)
-    date = st.selectbox("날짜", dates, key="dc_date", help="오늘부터 고를 수 있어요. 지난 날짜는 보이지 않습니다.")
-    # 담당자에게는 AI 배정안 하나를 보여 준다(12/02 사용자: 세 방법이 왜 보이는지 모르겠다).
-    # 기존 방식 두 가지는 '전화 온 순서였다면' 비교 한 줄과 접힌 비교에만 쓰려고 함께 계산한다.
-    algos = ["신청순", "근거리", "AI 최적화"]
-    selected = algos
+        st.caption("운영 기간이 지나 지난 날짜를 보여 줌")
 
-    # FR-20 요청 집합 선택: 이번 계산에 넣을 요청을 고른다(취소가 아니라 계산 범위만 바꾼다). 확정된 요청은 뺄 수 없다.
-    with st.expander("계산할 요청 고르기", expanded=False):
-        _day_reqs = _day_requests(date, json.dumps(_store.day_inputs(date), ensure_ascii=False, sort_keys=True))
-        _locked_ids = {c["request_id"] for c in _store.confirmed(date)}
-        scope = st.radio("서비스", ["전체", "병원동행만", "가사지원만"], horizontal=True, key=f"scope_{date}")
-        _keep = {"전체": None, "병원동행만": "hospital_escort", "가사지원만": "household_support"}[scope]
-        manual = st.multiselect("이번 계산에서 뺄 요청", [r[0] for r in _day_reqs if r[0] not in _locked_ids],
-                                key=f"manual_ex_{date}")
-        plan_exclude = sorted({r[0] for r in _day_reqs if _keep and r[1] != _keep and r[0] not in _locked_ids}
-                              | set(manual))
-        if plan_exclude:
-            st.caption(f"{len(plan_exclude)}건을 이번 계산에서 뺍니다(취소 아님). '오늘의 현황'은 전체 요청 기준이라 '계산 전'으로 보일 수 있습니다.")
-
-    st.divider()
+with h3.popover("매칭 조건", width="stretch"):
+    # FR-20 요청 집합 선택: 이번 매칭에 넣을 요청을 고른다(취소가 아니라 범위만 바꾼다). 확정된 요청은 뺄 수 없다.
+    _day_reqs = _day_requests(date, json.dumps(_store.day_inputs(date), ensure_ascii=False, sort_keys=True))
+    _locked_ids = {c["request_id"] for c in _store.confirmed(date)}
+    scope = st.radio("서비스", ["전체", "병원동행만", "가사지원만"], horizontal=True, key=f"scope_{date}")
+    _keep = {"전체": None, "병원동행만": "hospital_escort", "가사지원만": "household_support"}[scope]
+    manual_ex = st.multiselect("이번 매칭에서 뺄 요청", [r[0] for r in _day_reqs if r[0] not in _locked_ids],
+                               key=f"manual_ex_{date}")
+    plan_exclude = sorted({r[0] for r in _day_reqs if _keep and r[1] != _keep and r[0] not in _locked_ids}
+                          | set(manual_ex))
     stamp = _data_stamp()
     # 인력별 이동수단(docs/travel_modes_plan.md 5단계). 실제 비율은 확인되지 않아 담당자가 시나리오로 고른다.
     from adapters.worker_transit import load_model as _load_wmodel
     from planner.data import worker_transit_share as _cfg_share
-    _wmodel = _load_wmodel(ROOT / "data" / "processed")
-    st.markdown("**인력 이동수단**")
+    _wmodel = _load_wmodel(DATA)
     if _wmodel is None:
         transit_share = 0.0
-        st.caption("대중교통 인력 이동 모형이 없어 모든 인력을 자차로 계산합니다 "
-                   "(`python -m adapters.fetch worker-transit`).")
     else:
         _share_opts = {"모두 자차": 0.0, "절반 대중교통": 0.5, "모두 대중교통": 1.0}
         _cfg = _cfg_share()
         _idx = min(range(3), key=lambda i: abs(list(_share_opts.values())[i] - _cfg))
-        _share_label = st.radio("인력이 다음 집으로 가는 수단", list(_share_opts), index=_idx, key="worker_share",
-                                help="실제 자차·대중교통 비율은 아직 확인되지 않아 시나리오로 고릅니다. "
-                                     "대중교통 인력은 동행 가능·가사만 묶음마다 같은 비율로 정해 둔 인력입니다.")
+        _share_label = st.radio("돌보미가 다음 집으로 가는 수단", list(_share_opts), index=_idx, key="worker_share",
+                                help="실제 자차·대중교통 비율은 아직 확인 안 됨. 시나리오로 고름")
         transit_share = _share_opts[_share_label]
     src = _matrix_source(stamp)
     src_label = {"osrm": "OSRM 도로", "estimate": "직선거리 대략값", "kakao": "카카오 길찾기"}.get(src, src)
-    _src_box = st.expander("데이터 출처", expanded=False)
-    with _src_box:
-        if transit_share > 0:
-            st.caption(f"인력 이동시간: 자차 인력은 **자동차 · {src_label}**, 대중교통 인력은 **대략값(보정 모형)** — "
-                       f"ODsay 표본 {_wmodel['n_pairs']}쌍으로 맞춘 식에 여유 {_wmodel['margin']:.0f}분을 더함. "
-                       f"검사 구간 평균 오차 {_wmodel['test_mae_min']:.0f}분."
-                       + ("" if field_mode() else " 승인 전 아래 '대중교통 구간 실제 확인'으로 다시 확인하세요."))
+    with st.expander("데이터 출처"):
+        if transit_share > 0 and _wmodel is not None:
+            st.caption(f"돌보미 이동시간: 자차는 자동차 · {src_label}, 대중교통은 대략값(보정 모형, "
+                       f"ODsay 표본 {_wmodel['n_pairs']}쌍, 여유 {_wmodel['margin']:.0f}분, "
+                       f"검사 구간 평균 오차 {_wmodel['test_mae_min']:.0f}분)")
         else:
-            st.caption(f"인력 이동시간: **자동차 · {src_label}** (출발 시각·교통 상황 반영 안 함)")
-        _es = _escort_status(date, json.dumps(_store.day_inputs(date), sort_keys=True, default=str), stamp)
-        st.caption(_escort_words(_es))
+            st.caption(f"돌보미 이동시간: 자동차 · {src_label} (출발 시각·교통 상황 반영 안 함)")
+        st.caption(_escort_words(_escort_status(date, json.dumps(_store.day_inputs(date), sort_keys=True, default=str),
+                                                stamp)))
         for _label, _text in _raw_sources().items():
-            st.caption(f"{_label}: **{_text}**")
-        st.caption("어르신·인력·요청은 모두 가상으로 만든 데이터입니다.")
+            st.caption(f"{_label}: {_text}")
+        st.caption("어르신·돌보미·요청은 모두 가상 데이터")
 
-    # 담당자가 '확인 완료'한 추가 요청: 요청 카드 검토(카드-) + 자료 불러오기(가져옴-). 앱 저장소에서 읽는다.
-    _all_cards = _store.ready_requests()
-    day_cards = sorted((c for c in _all_cards if c["service_date"] == date), key=lambda c: c["request_id"])
-    if _all_cards:
-        st.divider()
-        st.markdown("**담당자가 확인·변경한 요청** (요청 카드·가져온 자료·취소/지연 대응)")
-        if day_cards:
-            st.caption(f"이 날짜에 **{len(day_cards)}건**을 배정 계산에 넣었습니다: "
-                       + ", ".join(c["request_id"] for c in day_cards))
-        other = sorted({c["service_date"] for c in _all_cards} - {date})
-        if other:
-            st.caption("다른 날짜의 요청: " + ", ".join(other) + " (위 '날짜'에서 고르세요)")
+# 담당자가 '확인 완료'한 추가 요청: 요청 카드(카드-) + 자료 불러오기(가져옴-). 앱 저장소에서 읽는다.
+day_cards = sorted((c for c in _store.ready_requests() if c["service_date"] == date), key=lambda c: c["request_id"])
 
 
 # ── 각 방식 계산 ──────────────────────────────────────────────────────────
@@ -307,183 +339,683 @@ def _compute(day: str, a: str, plan_exclude: list[str] | tuple = ()) -> dict:
 
 
 if not _day_reqs:
-    # 가상 요청이 없는 운영일(실험 기간 뒤)에 아직 넣은 요청도 없으면 계산하지 않는다.
-    # 빈 계산을 '해 없음'(실패)처럼 보이지 않게 한다.
-    st.subheader(f"① {date}")
-    st.info(f"**{date}**에는 아직 들어온 요청이 없습니다. 왼쪽 메뉴 **요청 접수**에서 이 날 요청을 넣으면 "
-            "여기서 누구에게 맡길지 계산합니다.")
+    # 요청이 없는 운영일에 빈 계산을 '해 없음'(실패)처럼 보이지 않게 한다.
+    st.info("이 날은 아직 들어온 요청이 없음. 왼쪽 메뉴 '돌봄 요청'에서 요청을 넣으면 여기서 매칭함")
     st.stop()
 
+# 화면을 열 때는 AI 최적화(오늘의 현황이 읽는 안)와 지금 고른 기준만 계산한다. 다른 기준은 '세 방식 비교'에서.
 results = {}
-for a in selected:
-    with st.spinner(f"{a} 계산 중…"):
+for a in dict.fromkeys(["AI 최적화", algo]):
+    with st.spinner(f"{a} 매칭 중…"):
         try:
             results[a] = _compute(date, a, plan_exclude)
         except Exception as e:
-            st.error(f"{a} 계산 중 오류: {e}")
+            st.error(f"{a} 매칭 중 오류: {e}")
+if algo not in results:
+    st.stop()
+
+d_sel = results[algo]
+ok_sel = d_sel["usable"] and not d_sel["rep"].violations
+inst_d = d_sel["inst"].as_instance()
+req_by_id = {r["request_id"]: r for r in d_sel["inst"].requests}
+_enames = elder_names(_store)
+_wnames = worker_names(_store)
+confirmed = _store.confirmed(date)
+confirmed_ids = {c["request_id"] for c in confirmed}
+
+# 직접 매칭·돌보미 바꾸기(승인 전까지 이 화면에만 둔다). 매칭안이 새로 나오면(run_id 바뀜) 비운다.
+_mkey = f"dm_manual|{date}|{algo}|{d_sel['run_id']}"
+manual: dict[str, dict] = _ss.setdefault(_mkey, {})            # 매칭 불가였던 요청에 담당자가 직접 고른 돌보미
+_ckey = f"dm_change|{date}|{algo}|{d_sel['run_id']}"
+changes: dict[str, dict] = _ss.setdefault(_ckey, {})           # 매칭안의 돌보미를 담당자가 바꾼 것
+
+proposal = [dict(a) for a in d_sel["assignments"]] if ok_sel else []
+for a in proposal:
+    if a["request_id"] in changes:
+        a.update(changes[a["request_id"]], modified=True)
+proposal += [dict(request_id=rid, modified=True, manual=True, **v) for rid, v in manual.items()
+             if rid not in {a["request_id"] for a in proposal}]
+pending = [a for a in proposal if a["request_id"] not in confirmed_ids]
+unassigned = [u for u in d_sel["unassigned"] if u["request_id"] not in manual] if ok_sel else []
+decided = _store.unassigned_decisions(date)
 
 
-# ── 핵심 결과와 비교표 ───────────────────────────────────────────────────
-def _hhmm(m) -> str:
-    m = int(m)
-    return f"{m // 60:02d}:{m % 60:02d}"
+def _open_dec(rid: str) -> bool:          # 결정 안 했거나 대기·보류 = 아직 해결 안 됨
+    from store.db import UNASSIGNED_OPEN
+    dec = decided.get(rid)
+    return dec is None or dec["decision"] in UNASSIGNED_OPEN
 
 
-SERVICE_KO = {"hospital_escort": "병원동행", "household_support": "가사지원"}
-# FR-24 계산 상태. 기준선은 차례로 채우는 규칙이라 '가능한 배정'(feasible)만 낸다.
-STATUS_KO = {"optimal": "최적 증명", "feasible": "가능한 배정(제한시간 안 개선)", "timeout": "시간 초과(해 없음)",
-             "infeasible": "해 없음", "no_solution": "해 없음", "error": "계산 오류"}
-REASON_KO = {
-    "TIME_WINDOW_CONFLICT": "시간이 맞는 인력 없음", "NO_CAPACITY": "인력 일정이 꽉 참",
-    "NO_SKILL_MATCH": "자격 맞는 인력 없음", "ROUTE_UNKNOWN": "이동경로 확인 불가",
-    "SOLVER_UNRESOLVED": "계산 중 배정 못 함", "MISSING_REQUIRED": "필수 정보 부족",
-    "BENEFICIARY_BUSY": "같은 어르신의 다른 일정과 시간이 겹침",
-    "QUOTA_EXCEEDED": "이달 지원 시간(가사 32시간·동행 12시간)을 다 씀",
-}
-CERT_KO = {"verified": "확인됨", "diagnostic": "추정", "unknown": "미상"}
+n_open = sum(1 for u in unassigned if _open_dec(u["request_id"]))
 
-if results:
-    rows, served_n, travel_n = [], {}, {}
-    for a, d in results.items():
-        tl = d["timelines"]
-        assigned = len(d["assignments"])
-        total = len(d["inst"].requests)
-        # 고유 인원: 같은 사람이 2건 배정되어도 1명으로 센다(PRD 4.1)
-        req_by_id = {r["request_id"]: r for r in d["inst"].requests}
-        served = {req_by_id[x["request_id"]]["beneficiary_id"] for x in d["assignments"]}
-        all_people = {r["beneficiary_id"] for r in d["inst"].requests}
-        served_n[a] = (len(served), len(all_people))
-        travel_sum = sum(t.get("travel_min", 0) for t in tl)
-        travel_n[a] = travel_sum
-        work_sum = sum(d["rep"].work_minutes.values()) if d["rep"].work_minutes else 0
-        cap_sum = sum(max(0, w["shift_end_min"] - w["shift_start_min"] - w["break_minutes"])
-                      for w in d["inst"].workers)
-        rows.append({
-            "방식": a,
-            "제때 돌봄받은 어르신(명)": f"{len(served)} / {len(all_people)}",
-            "배정한 요청(건)": f"{assigned} / {total}",
-            "못 맡은 요청(건)": len(d["unassigned"]),
-            "인력 이동 합계": f"{int(travel_sum) // 60}시간 {int(travel_sum) % 60}분",
-            "인력이 일한 비율": f"{100*work_sum/cap_sum:.0f}%" if cap_sum else "-",
-            "규칙 위반(건)": len(d["rep"].violations),
-            "계산 상태": STATUS_KO.get(d["meta"]["status"], d["meta"]["status"]),
-        })
 
-    if _focus == "decide" and "AI 최적화" in results and results["AI 최적화"]["usable"]:
-        _req = {r_["request_id"]: r_ for r_ in results["AI 최적화"]["inst"].as_instance()["requests"]}
-        _dec = _store.unassigned_decisions(date)
-        _hi_open = [u["request_id"] for u in results["AI 최적화"]["unassigned"]
-                    if int(_req.get(u["request_id"], {}).get("priority", 1)) >= 2
-                    and (u["request_id"] not in _dec or _dec[u["request_id"]]["decision"] == "보류")]
-        if _hi_open:
-            st.warning(f"**처리 결정이 필요한 우선순위 높음 {len(_hi_open)}건:** {', '.join(_hi_open)}  \n"
-                       "② 확인 맨 아래 '못 맡은 요청' 표 맨 위에 '높음 · 먼저 처리'로 있습니다. "
-                       "그 아래 '못 맡은 요청 처리 결정 남기기'에서 결정을 저장하면 오늘의 현황에서 빠집니다.")
-    st.subheader(f"① {date} AI 배정 결과")
-    st.caption("AI가 근무시간·점심 휴게·자격·병원 예약 시각을 모두 지키면서 짠 이 날의 배정안입니다. "
-               "아래 ②에서 누가 언제 어디로 가는지 확인하고, ③에서 승인하면 확정됩니다.")
-    if day_cards:
-        # 담당자가 직접 넣은 요청이 계산에 들어갔는지, 누가 맡는지를 맨 위에서 바로 보여 준다(12/02 사용자 확인 요청).
-        from app._names import elder_label, elder_names, worker_label, worker_names
-        _names = elder_names(_store)
-        _pick = next((a for a in ("AI 최적화", *results) if a in results and results[a]["usable"]), None)
-        _asg = {x["request_id"]: x for x in results[_pick]["assignments"]} if _pick else {}
-        _una = {u["request_id"]: u for u in results[_pick]["unassigned"]} if _pick else {}
-        _rows = []
-        for c in day_cards:
-            rid = c["request_id"]
-            if rid in _asg:
-                res = f"✅ {worker_label(_asg[rid]['worker_id'], worker_names(_store))} · {_hhmm(_asg[rid]['arrive_min'])} 도착"
-            elif rid in _una:
-                res = "❌ 못 맡음 · " + REASON_KO.get(_una[rid].get("reason"), _una[rid].get("reason") or "사유 미상")
-            elif rid in plan_exclude:
-                res = "이번 계산에서 뺌"
-            else:
-                res = "계산 결과 없음"
-            if c["service_type"] == "hospital_escort":
-                when = f"예약 {_hhmm(c['appointment_min'])}"
-            else:
-                when = f"{_hhmm(c['earliest_start_min'])}~{_hhmm(c['latest_start_min'])} 시작"
-            _rows.append({"요청번호": rid,
-                          "어르신": elder_label(c["beneficiary_id"], _names),
-                          "서비스": SERVICE_KO.get(c["service_type"], c["service_type"]), "시간": when,
-                          f"{_pick or '계산'} 결과": res})
-        with st.container(border=True):
-            st.markdown(f"**직접 넣은 요청 {len(day_cards)}건** — 이 날 계산에 들어갔습니다")
-            st.dataframe(pd.DataFrame(_rows), hide_index=True, width="stretch")
-            st.caption("같은 날 같은 어르신·같은 서비스 요청이 원래 목록에 있으면, 새로 넣은 내용으로 바꿔 계산합니다. "
-                       "확정하려면 아래 ③ 승인에서 수락하세요.")
-    if plan_exclude:
-        st.info(f"'계산할 요청 고르기'에서 **{len(plan_exclude)}건**을 이번 계산에서 뺐습니다(취소가 아닙니다).")
-    n_locked = len(_store.confirmed(date))
-    if n_locked:
-        st.info(f"이미 확정된 **{n_locked}건**은 인력·도착 시각을 그대로 두고(잠금) 나머지 요청만 다시 계산했습니다.")
-    for a, d in results.items():
-        if not d["usable"]:
-            st.error(f"{a}: {STATUS_KO.get(d['meta']['status'], d['meta']['status'])} — 계산에서 해를 찾지 못했습니다. "
-                     "'미배정 0건'이 아닙니다. 이 결과는 배정안으로 쓰지 않고, 이전 계획(확정 일정)은 그대로 유지됩니다.")
-    AI = "AI 최적화"
-    base = "신청순" if "신청순" in served_n else None
-    ai_ok = AI in results and results[AI]["usable"] and not results[AI]["rep"].violations
-    if ai_ok:
-        _d = results[AI]
-        n_ai, tot_ai = served_n[AI]
-        c1, c2, c3 = st.columns(3)
-        # '몇 명 중 / 몇 건 중'을 숫자 칸에 바로 보인다(12/02 사용자: 44건인데 왜 41명인지, 합이 68건인지 헷갈림).
-        _n_req = len(_d["inst"].requests)
-        _rb = {r["request_id"]: r["beneficiary_id"] for r in _d["inst"].requests}
-        _una_people = len({_rb[u["request_id"]] for u in _d["unassigned"] if u["request_id"] in _rb})
-        c1.metric("제때 돌봄받는 어르신", f"{n_ai}명", delta=f"요청한 {tot_ai}명 중", delta_color="off",
-                  delta_arrow="off",
-                  help="같은 분이 하루에 2건을 받아도 1명으로 셉니다. 그래서 맡은 요청 건수보다 적을 수 있습니다.")
-        c2.metric("맡은 요청", f"{len(_d['assignments'])}건", delta=f"들어온 {_n_req}건 중", delta_color="off",
-                  delta_arrow="off", help="한 어르신이 2건(예: 병원동행과 가사지원)을 낸 날도 있습니다.")
-        c3.metric("못 맡은 요청", f"{len(_d['unassigned'])}건", delta=f"못 받은 어르신 {tot_ai - n_ai}명",
-                  delta_color="off", delta_arrow="off",
-                  help="맡은 요청 + 못 맡은 요청 = 들어온 요청. "
-                       + (f"못 맡은 요청은 어르신 {_una_people}명의 것인데, 그중 {_una_people - (tot_ai - n_ai)}명은 "
-                          "다른 요청 1건은 받았습니다. " if _una_people > tot_ai - n_ai else "")
-                       + "이유는 아래 ② 맨 아래 목록에서 봅니다.")
-        if base:
-            n_b = served_n[base][0]
-            diff = n_ai - n_b
-            if diff > 0:
-                st.success(f"전화 온 순서대로 배정했다면 **{n_b}명** → AI 배정 **{n_ai}명**. "
-                           f"같은 인력으로 어르신 **{diff}명을 더** 제때 돌봅니다.")
-            elif diff == 0:
-                st.info(f"이 날은 전화 온 순서대로 배정해도 돌보는 어르신 수가 같습니다({n_ai}명).")
-            else:
-                st.warning(f"이 날은 전화 온 순서대로 배정할 때보다 {-diff}명 적습니다({n_b}명 → {n_ai}명). "
-                           "퇴원 직후 등 급한 요청을 먼저 배정한 결과일 수 있습니다.")
-            from simulator.report import load_cost_config, travel_saving_text
-            _ts = travel_saving_text(travel_n[base] - travel_n[AI], load_cost_config(ROOT), "AI 배정은 전화 온 순서")
-            if _ts:
-                st.caption(_ts)
-        st.caption("✅ 근무시간·점심 휴게·자격·병원 예약 시각을 모두 지켰습니다(위반 0건). 별도 검사기로 다시 확인했습니다.")
-    elif AI in results:
-        st.error("AI 배정안을 쓸 수 없습니다. 아래 '다른 방법과 비교해 보기'에서 다른 방법의 결과를 볼 수 있습니다.")
+def _plan_now(skip: str | None = None) -> list[dict]:
+    """지금 일정(확정 + 승인 기다림 + 직접 매칭). skip 요청은 뺀다."""
+    out = [{k: c[k] for k in ("request_id", "worker_id", "arrive_min")} for c in confirmed]
+    out += [{k: a[k] for k in ("request_id", "worker_id", "arrive_min")} for a in pending]
+    return [a for a in out if a["request_id"] != skip]
 
-    with st.expander("다른 방법과 비교해 보기 (효과 확인용 · 평소에는 안 보셔도 됩니다)", expanded=not ai_ok):
-        st.caption("같은 요청·같은 인력으로 기존 방식 두 가지도 계산해 AI와 견줘 본 것입니다. "
-                   "**신청순**은 전화 온 순서대로, **근거리**는 급한 요청부터 가장 가까운 인력에게 맡기는 방식입니다. "
-                   "여러 날의 평균은 '효과 요약' 화면에서 봅니다.")
-        cols = st.columns(len(results))
-        for col, a in zip(cols, results):
-            n, tot = served_n[a]
-            delta = None if base is None or a == base else f"{n - served_n[base][0]:+d}명 (신청순 대비)"
-            col.metric(a, f"{n}명", delta=delta,
-                       help=f"제때 돌봄받은 어르신. 요청이 있던 {tot}명 중, 같은 분이 2건을 받아도 1명으로 셉니다.")
-        st.dataframe(pd.DataFrame(rows).set_index("방식"), width="stretch")
-        st.caption("규칙 위반 = 근무시간·휴게·자격·병원 예약 시각을 어긴 건수. 모든 배정은 별도 검증기로 다시 검사합니다.")
-        if any(r["rep"].violations for r in results.values()):
-            st.warning("⚠️ 규칙 위반이 있는 방식은 배정안으로 사용할 수 없습니다.")
+
+def _cands(rid: str, prefer: int | None = None) -> list[dict]:
+    """rid 를 맡을 수 있는 돌보미(검증기로 시험). 같은 일정이면 다시 시험하지 않는다."""
+    from app._manual_match import candidates
+    plan = _plan_now(skip=rid)
+    k = "dm_cand|" + hashlib.sha256(json.dumps([d_sel["run_id"], rid, prefer, sorted(map(str, plan))],
+                                               sort_keys=True).encode()).hexdigest()[:16]
+    if k not in _ss:
+        with st.spinner("맡을 수 있는 돌보미를 찾는 중…"):
+            _ss[k] = candidates(inst_d, plan, rid, prefer=prefer)
+    return _ss[k]
+
+
+# ── 탭(폴더 탭 모양, 2026-12-08) ─────────────────────────────────────────────
+from app._combine import folder_tab_css  # noqa: E402
+
+_count = {"승인하기": len(pending), "매칭 불가 처리": n_open}
+st.markdown(folder_tab_css("dm_tab"), unsafe_allow_html=True)
+st.segmented_control("탭", TABS, key="dm_tab", label_visibility="collapsed",
+                     format_func=lambda t: f"{t} {_count[t]}" if _count.get(t) else t)
+tab = _ss.get("dm_tab") or TABS[0]
+STATE_COLOR = {"확정": "#085041", "승인 기다림": "#0c447c", "직접 매칭": "#0c447c", "돌보미 바꿈": "#0c447c",
+               "매칭 불가": "#a32d2d"}
+
+
+def _kp(col, label: str, value, unit: str, color: str, sub: str = "", tip: str = "") -> None:
+    col.markdown(f"<div class='dm-kp' style='border-left-color:{color}'><div class='k'>{label}{_tip(tip) if tip else ''}</div>"
+                 f"<div class='v'>{value}<small>{unit}</small></div><div class='s'>{sub or '&nbsp;'}</div></div>",
+                 unsafe_allow_html=True)
+
+
+def _not_usable_box() -> None:
+    """매칭안을 쓸 수 없을 때 이유. 확정 일정이 지금 요청·규칙과 안 맞으면 그것을 먼저 알린다."""
+    from app._manual_match import lock_conflicts
+    if not d_sel["usable"]:
+        st.error(f"{algo} 매칭안을 만들지 못함: {STATUS_KO.get(d_sel['meta']['status'], d_sel['meta']['status'])}. "
+                 "'못 맡은 요청 0건'이 아님. 확정된 일정은 그대로 둠")
+    elif d_sel["rep"].violations:
+        st.error(f"{algo} 매칭안에 규칙 위반 {len(d_sel['rep'].violations)}건이 있어 쓸 수 없음")
+        st.dataframe(violation_frame([v.as_dict() for v in d_sel["rep"].violations]), width="stretch", hide_index=True)
+    bad = lock_conflicts(inst_d, confirmed)
+    if bad:
+        ids = sorted({v.get("request_id") or "" for v in bad} - {""})
+        st.warning(f"확정된 일정 중 {len(ids)}건이 지금 요청 목록·근무 규칙과 맞지 않음. 확정을 고정한 채로는 매칭할 수 없음. "
+                   "'승인하기' 탭 맨 아래 확정 해제로 정리 필요")
+        st.dataframe(violation_frame(bad), width="stretch", hide_index=True)
+        _release_box()
+
+
+def _chips(items: list[tuple[str, str, str]]) -> str:
+    """(글, 바탕색, 글자색) 작은 표시들."""
+    return "".join(f"<span style='display:inline-block;font-size:0.8rem;border-radius:6px;padding:2px 9px;"
+                   f"margin:0 6px 4px 0;background:{bg};color:{fg};font-weight:600'>{html.escape(t)}</span>"
+                   for t, bg, fg in items)
+
+
+_tl_by_rid = {t.get("request_id"): t for t in d_sel["timelines"] if t.get("request_id")}
+
+
+def _state_of(a: dict) -> str:
+    return "직접 매칭" if a.get("manual") else ("돌보미 바꿈" if a.get("modified") else "승인 기다림")
+
+
+def _when(rid: str, a: dict | None) -> tuple[str, int | None]:
+    """(시간 글, 이동 분). 계산 결과(timeline)와 돌보미가 같을 때만 끝나는 시각·이동을 보인다(바꾼 건은 도착만)."""
+    if a is None:
+        return "-", None
+    t = _tl_by_rid.get(a["request_id"])
+    if t is not None and t.get("worker_id") == a["worker_id"] and int(t["arrive_min"]) == int(a["arrive_min"]):
+        return f"{_hhmm(a['arrive_min'])}~{_hhmm(t['end_min'])}", int(t.get("travel_min") or 0)
+    return f"{_hhmm(a['arrive_min'])} 도착", None
+
+
+def _result_rows() -> list[dict]:
+    """그날 요청마다 지금 상태(확정·승인 기다림·매칭 불가). 매칭하기·승인하기와 같은 계산값(d_sel)에서 만든다."""
+    asg = {a["request_id"]: a for a in proposal}
+    conf = {c["request_id"]: c for c in confirmed}
+    una = {u["request_id"] for u in unassigned}
+    cards = {c["request_id"] for c in day_cards}
+    rows = []
+    for r in d_sel["inst"].requests:
+        rid = r["request_id"]
+        a = conf.get(rid) or asg.get(rid)
+        if rid in conf:
+            state = "확정"
+        elif rid in asg:
+            state = "승인 기다림"
+        elif rid in una:
+            state = "매칭 불가"
         else:
-            st.caption("✅ 세 방법 모두 규칙을 지켰습니다(위반 0건).")
+            continue
+        when, travel = _when(rid, a)
+        start = int(a["arrive_min"]) if a else int(r["earliest_start_min"])
+        rows.append({"_start": start, "_prio": int(r.get("priority") or 1), "_late": int(r["latest_start_min"]),
+                     "_wid": a["worker_id"] if a else "", "_travel": travel,
+                     "돌봄하는 날": f"{int(date[5:7])}/{int(date[8:10])} {_hhmm(start)}",
+                     "요청": rid,
+                     "어르신 · 서비스": f"{elder_label(r['beneficiary_id'], _enames)} · "
+                                    f"{SERVICE_KO.get(r['service_type'], r['service_type'])}",
+                     "긴급": "긴급" if int(r.get("priority") or 1) >= 2 else "",
+                     "돌보미": worker_label(a["worker_id"], _wnames) if a else "",
+                     "이동": f"{travel}분" if travel is not None else "-",
+                     "시간": when, "상태": state,
+                     "직접 넣은 요청": "예" if rid in cards else ""})
+    return rows
 
 
-# ── 인력별 하루 일정 ─────────────────────────────────────────────────────
-# 색은 dataviz 기본 팔레트(범주형 1~4번)를 쓰고 validate_palette.js 로 밝은·어두운 화면 모두 검사했다.
-# 밝은 화면에서 노랑·청록은 배경 대비가 낮으므로 범례 + 마우스 설명 + '표로 보기'를 함께 둔다.
+# ── 탭 1: 매칭 결과 ───────────────────────────────────────────────────────
+SORTS = ["날짜순", "거리순", "AI 매칭순", "돌봄 긴급순"]
+RES_STATES = ["전체", "확정", "승인 기다림", "매칭 불가"]
+
+
+def _tab_results() -> None:
+    if not ok_sel:
+        _not_usable_box()
+        return
+    rows = _result_rows()
+    cnt = {s_: (len(rows) if s_ == "전체" else sum(1 for x in rows if x["상태"] == s_)) for s_ in RES_STATES}
+    for k_, opts, dflt in (("dm_res", RES_STATES, "전체"), ("dm_sort", SORTS, "날짜순")):
+        if _ss.get(k_) not in opts:
+            _ss[k_] = dflt
+    f1, f2 = st.columns([4, 1], vertical_alignment="center")
+    f1.segmented_control("상태", RES_STATES, key="dm_res", label_visibility="collapsed",
+                         format_func=lambda s_: f"{s_} {cnt[s_]}")
+    g1, g2 = st.columns([4, 1], vertical_alignment="center")
+    g1.segmented_control("정렬", SORTS, key="dm_sort", label_visibility="collapsed",
+                         help="거리순: 돌보미 이동이 짧은 순 · AI 매칭순: AI가 짠 돌보미별 동선 순서 · "
+                              "돌봄 긴급순: 퇴원 14일 안 된 어르신 먼저, 그다음 늦어도 시작할 시각 순 · 매칭 불가는 맨 뒤")
+    by_worker = g2.toggle("돌보미별 보기", key="dm_by_worker")
+    k1, k2, k3, k4 = st.columns(4)
+    _kp(k1, "확정", cnt["확정"], "건", "#1d9e75")
+    _kp(k2, "승인 기다림", cnt["승인 기다림"], "건", "#2f5d8a")
+    _kp(k3, "매칭 불가", cnt["매칭 불가"], "건", "#e24b4a")
+    _kp(k4, "규칙 위반", len(d_sel["rep"].violations), "건", "#888780", "따로 만든 검사기로 다시 검사")
+
+    state = _ss.get("dm_res") or "전체"
+    show = [x for x in rows if state == "전체" or x["상태"] == state]
+    sort = _ss.get("dm_sort") or "날짜순"
+    big = 10 ** 6
+    keyf = {"날짜순": lambda x: (x["_start"], x["요청"]),
+            "거리순": lambda x: (x["_travel"] if x["_travel"] is not None else big, x["_start"]),
+            "AI 매칭순": lambda x: (x["_wid"] == "", x["_wid"], x["_start"]),
+            "돌봄 긴급순": lambda x: (-x["_prio"], x["_late"], x["요청"])}[sort]
+    show.sort(key=lambda x: (x["상태"] == "매칭 불가", keyf(x)) if sort != "날짜순" else keyf(x))
+    if not show:
+        st.info(f"‘{state}’ 건이 없음")
+        return
+    df = pd.DataFrame(show).drop(columns=[c for c in show[0] if c.startswith("_")])
+    if not day_cards:
+        df = df.drop(columns=["직접 넣은 요청"])
+    st.download_button("CSV 내려받기", df.to_csv(index=False).encode("utf-8-sig"), key="dm_res_csv",
+                       file_name=f"matching-{state}-{date}.csv", mime="text/csv")
+
+    def _sty(d: pd.DataFrame):
+        return d.style.map(lambda v: f"color:{STATE_COLOR.get(v, '#1f2937')};font-weight:600", subset=["상태"]) \
+            .map(lambda v: "color:#633806;font-weight:600" if v == "긴급" else "", subset=["긴급"])
+
+    if by_worker:
+        for w_, part in df.groupby("돌보미", sort=False):
+            st.markdown(f"<div class='dm-h' style='margin-top:8px'>{html.escape(str(w_) or '돌보미 없음(매칭 불가)')} "
+                        f"<span style='font-weight:400;color:#5b6475;font-size:0.85rem'>· {len(part)}건</span></div>",
+                        unsafe_allow_html=True)
+            st.dataframe(_sty(part.drop(columns=["돌보미"])), width="stretch", hide_index=True)
+    else:
+        st.dataframe(_sty(df), width="stretch", hide_index=True, height=min(35 * (len(df) + 1) + 3, 520))
+
+
+# ── 탭 2: 매칭하기 ────────────────────────────────────────────────────────
+def _tab_match() -> None:
+    c1, c2, c3 = st.columns([3, 1.3, 1], vertical_alignment="center")
+    c1.segmented_control("기준", ALGOS, key="dm_algo", label_visibility="collapsed",
+                         help="AI 최적화: 규칙을 지키며 제때 돌보는 어르신이 가장 많게 · "
+                              "근거리: 급한 요청부터 가까운 돌보미 · 신청순: 전화 온 순서대로")
+    _lk = f"dm_last|{date}|{algo}|{d_sel['run_id']}"
+    _ss.setdefault(_lk, dt.datetime.now().strftime("%H:%M"))
+    c2.markdown(f"<div style='text-align:right;font-size:0.85rem;color:#5b6475'>마지막 매칭 {_ss[_lk]}</div>",
+                unsafe_allow_html=True)
+    if c3.button("매칭 갱신", key="dm_refresh", type="primary", width="stretch",
+                 help="새로 들어온 요청·바뀐 근무를 넣어 다시 매칭"):
+        _run.clear()
+        _ss.pop(_lk, None)
+        st.rerun()
+    if algo != "AI 최적화":
+        st.caption(f"지금 {algo} 매칭안을 보는 중 · 승인도 이 안으로 함")
+    if not ok_sel:
+        _not_usable_box()
+        return
+    total = len(d_sel["inst"].requests)
+    served = {req_by_id[a["request_id"]]["beneficiary_id"] for a in proposal if a["request_id"] in req_by_id}
+    people = {r["beneficiary_id"] for r in d_sel["inst"].requests}
+    k1, k2, k3, k4 = st.columns(4)
+    _kp(k1, "들어온 요청", total, "건", "#1f2a44", f"어르신 {len(people)}명 · 제때 돌봄 {len(served)}명",
+        "같은 분이 하루 2건을 받아도 1명으로 셈")
+    _kp(k2, "매칭됨", len(proposal), "건", "#1d9e75", f"들어온 {total}건 중 · 확정 {len(confirmed_ids & set(req_by_id))}건")
+    _kp(k3, "매칭 불가", len(unassigned), "건", "#e24b4a",
+        f"못 받은 어르신 {len(people - served)}명 · 처리 안 함 {n_open}건")
+    _kp(k4, "규칙 위반", len(d_sel["rep"].violations), "건", "#888780", "따로 만든 검사기로 다시 검사",
+        "근무시간·휴게·자격·병원 예약 시각을 어긴 건수")
+    n_lock = len(confirmed_ids & set(req_by_id))
+    if not d_sel["rep"].violations:
+        st.markdown("<div style='background:#e1f5ee;color:#085041;border-radius:8px;padding:8px 12px;margin:10px 0 4px;"
+                    "font-size:0.9rem'>근무시간·휴게·자격·병원 예약 시각을 모두 지킴(위반 0건) · 따로 만든 검사기로 다시 확인함"
+                    + (f" · 확정된 {n_lock}건은 잠가 두고 나머지만 다시 매칭함" if n_lock else "") + "</div>",
+                    unsafe_allow_html=True)
+    if plan_exclude:
+        st.info(f"'매칭 조건'에서 {len(plan_exclude)}건을 이번 매칭에서 뺌(취소 아님)")
+
+    # 매칭된 요청과 이유
+    cards = {c["request_id"] for c in day_cards}
+    mrows = []
+    for a in sorted(proposal, key=lambda a: (int(a["arrive_min"]), a["request_id"])):
+        rid = a["request_id"]
+        r = req_by_id.get(rid, {})
+        when, travel = _when(rid, a)
+        if rid in confirmed_ids:
+            why, state = "확정됨 · 잠금", "확정"
+        elif a.get("manual") or a.get("modified"):
+            why, state = "담당자가 고름 · 승인할 때 규칙 다시 검사", _state_of(a)
+        else:
+            why = "자격 맞음 · 희망 시간 안 도착" + (f" · 이동 {travel}분" if travel is not None else "")
+            state = "승인 기다림"
+        mrows.append({"요청": rid, "어르신": elder_label(r.get("beneficiary_id"), _enames),
+                      "서비스": SERVICE_KO.get(r.get("service_type"), ""), "돌보미": worker_label(a["worker_id"], _wnames),
+                      "시간": when, "왜 이 돌보미인지": why, "상태": state,
+                      "직접 넣은 요청": "예" if rid in cards else ""})
+    st.markdown(f"<div class='dm-h' style='margin-top:12px'>매칭된 요청 {len(mrows)}건</div>", unsafe_allow_html=True)
+    if mrows:
+        df = pd.DataFrame(mrows)
+        if not day_cards:
+            df = df.drop(columns=["직접 넣은 요청"])
+        st.dataframe(df.style.map(lambda v: f"color:{STATE_COLOR.get(v, '#1f2937')}", subset=["상태"]),
+                     hide_index=True, width="stretch", key=f"dm_list_{date}_{algo}",
+                     height=min(35 * (len(df) + 1) + 3, 420))
+
+    _timeline_block()
+
+    # 매칭 안 된 요청과 이유
+    st.markdown(f"<div class='dm-h' style='margin-top:14px'>매칭 안 된 요청 {len(unassigned)}건 · 이유</div>",
+                unsafe_allow_html=True)
+    if not unassigned:
+        st.success("매칭 안 된 요청이 없음")
+    else:
+        urows = _unassigned_rows()
+        n = {c: sum(1 for r_ in urows if r_["분류"] == c) for c in CATS}
+        st.markdown(_chips([(f"{c} {n[c]}" + (" · 돌보미가 더 있으면 가능" if c == "자리 없음" else ""),
+                             CATS[c][1], CATS[c][2]) for c in CATS if n[c]])
+                    + _tip(" / ".join(f"{c}: {CAT_TIP[c]}" for c in CATS)), unsafe_allow_html=True)
+        udf = pd.DataFrame([{"분류": r_["분류"], "요청": r_["요청"], "어르신": r_["어르신"], "서비스": r_["서비스"],
+                             "원하는 시간": r_["희망 시작"], "이유": r_["왜 못 맡았나"], "확실한 정도": r_["확실한 정도"],
+                             "상태": "매칭 불가",
+                             "직접 넣은 요청": "예" if r_["요청"] in cards else ""} for r_ in urows])
+        if not day_cards:
+            udf = udf.drop(columns=["직접 넣은 요청"])
+        st.dataframe(udf.style.map(lambda v: f"background-color:{CATS[v][1]};color:{CATS[v][2]};font-weight:600"
+                                   if v in CATS else "", subset=["분류"])
+                     .map(lambda v: "color:#a32d2d", subset=["상태"]),
+                     width="stretch", hide_index=True, height=min(35 * (len(udf) + 1) + 3, 420),
+                     column_config={"확실한 정도": st.column_config.TextColumn(
+                         help="확인됨: 빈 일정의 자격 돌보미에게 이 요청 하나만 넣어 봐도 안 됨 · "
+                              "추정: 혼자라면 되는데 다른 일정 때문에 못 넣음")})
+        _manual_box()
+
+    with st.expander("여러 날 한꺼번에 매칭"):
+        p_dates = st.multiselect("날짜(최대 5일)", dates, max_selections=5, key="period_dates")
+        p_algo = st.selectbox("방식", ALGOS, key="period_algo")
+        if st.button("기간 매칭", disabled=not p_dates):
+            prow = []
+            bar = st.progress(0.0)
+            for i, d_ in enumerate(sorted(p_dates)):
+                try:
+                    r_ = _compute(d_, p_algo)
+                    req_by = {q["request_id"]: q for q in r_["inst"].requests}
+                    prow.append({"날짜": d_, "계산 상태": STATUS_KO.get(r_["meta"]["status"], r_["meta"]["status"]),
+                                 "매칭(건)": len(r_["assignments"]), "매칭 불가(건)": len(r_["unassigned"]),
+                                 "제때 돌보는 어르신(명)": len({req_by[x["request_id"]]["beneficiary_id"]
+                                                            for x in r_["assignments"]}),
+                                 "규칙 위반(건)": len(r_["rep"].violations),
+                                 "매칭안으로 사용": "가능" if r_["usable"] and not r_["rep"].violations else "불가",
+                                 "실행 ID": r_["run_id"]})
+                except Exception as e:      # 한 날짜가 실패해도 나머지는 계산하고, 실패를 숨기지 않는다
+                    prow.append({"날짜": d_, "계산 상태": f"오류: {e}"})
+                bar.progress((i + 1) / len(p_dates))
+            st.dataframe(pd.DataFrame(prow), hide_index=True, width="stretch")
+
+    with st.expander("세 방식 비교"):
+        others = [a for a in ALGOS if a not in results]
+        if others and st.button("다른 기준도 매칭해 비교", key="dm_cmp_go"):
+            for a in others:
+                with st.spinner(f"{a} 매칭 중…"):
+                    try:
+                        results[a] = _compute(date, a, plan_exclude)
+                    except Exception as e:
+                        st.error(f"{a} 매칭 중 오류: {e}")
+        rows = []
+        for a, d in results.items():
+            ppl = {r["beneficiary_id"] for r in d["inst"].requests}
+            rb = {r["request_id"]: r["beneficiary_id"] for r in d["inst"].requests}
+            srv = {rb[x["request_id"]] for x in d["assignments"] if x["request_id"] in rb}
+            travel = sum(t.get("travel_min", 0) for t in d["timelines"])
+            rows.append({"방식": a, "제때 돌보는 어르신(명)": f"{len(srv)} / {len(ppl)}",
+                         "매칭(건)": f"{len(d['assignments'])} / {len(d['inst'].requests)}",
+                         "매칭 불가(건)": len(d["unassigned"]),
+                         "돌보미 이동 합계": f"{int(travel) // 60}시간 {int(travel) % 60}분",
+                         "규칙 위반(건)": len(d["rep"].violations),
+                         "계산 상태": STATUS_KO.get(d["meta"]["status"], d["meta"]["status"])})
+        st.dataframe(pd.DataFrame(rows).set_index("방식"), width="stretch")
+
+
+def _manual_box() -> None:
+    """직접 매칭: 매칭 불가 요청에 돌보미를 직접 고른다(규칙을 지키는 돌보미만, 검증기로 시험)."""
+    targets = [u["request_id"] for u in unassigned]
+    if not targets:
+        return
+    with st.expander("직접 매칭 · 매칭 불가 요청에 돌보미 직접 고르기"):
+        lab = {rid: f"{rid} · {elder_label(req_by_id[rid]['beneficiary_id'], _enames)} · "
+                    f"{SERVICE_KO.get(req_by_id[rid]['service_type'], '')} · "
+                    f"{_hhmm(req_by_id[rid]['earliest_start_min'])}~{_hhmm(req_by_id[rid]['latest_start_min'])}"
+               for rid in targets if rid in req_by_id}
+        m1, m2, m3 = st.columns([2.2, 2, 1], vertical_alignment="bottom")
+        mrid = m1.selectbox("매칭 불가 요청", list(lab), format_func=lab.get, key=f"dm_mrid_{date}",
+                            help="근무·휴게·자격·시간 규칙을 지키는 돌보미만 보임. 고른 건은 '승인하기'로 가고, "
+                                 "승인할 때 그날 일정 전체를 다시 검사함")
+        cands = _cands(mrid) if mrid else []
+        if not cands:
+            m2.markdown("<div style='padding-bottom:8px;color:#5b6475;font-size:0.88rem'>"
+                        "지금 일정으로 맡을 수 있는 돌보미 없음</div>", unsafe_allow_html=True)
+        else:
+            cl = {i: f"{worker_label(c['worker_id'], _wnames)} · {_hhmm(c['arrive_min'])} 도착"
+                  for i, c in enumerate(cands)}
+            ci = m2.selectbox(f"맡을 수 있는 돌보미 {len(cands)}명", list(cl), format_func=cl.get,
+                              key=f"dm_mw_{date}_{mrid}")
+            if m3.button("이 돌보미로 매칭", key="dm_manual_go", type="primary", width="stretch"):
+                manual[mrid] = {"worker_id": cands[ci]["worker_id"], "arrive_min": int(cands[ci]["arrive_min"])}
+                _ss["dm_flash"] = f"{mrid}을(를) {worker_label(cands[ci]['worker_id'], _wnames)}에게 매칭함 · 승인하기에서 확정"
+                st.rerun()
+    if _ss.get("dm_flash"):
+        st.success(_ss.pop("dm_flash"))
+
+
+# ── 탭 3: 승인하기 ────────────────────────────────────────────────────────
+DECISIONS = ["보류", "수락", "거부"]
+
+
+def _basis(req: dict, a: dict) -> str:
+    """매칭 근거(FR-25): 시간창 안 도착, 병원 예약 도착, 자격."""
+    tmap = d_sel["inst"].travel
+    bits = [f"희망 {_hhmm(req['earliest_start_min'])}~{_hhmm(req['latest_start_min'])} 안 도착 {_hhmm(a['arrive_min'])}"]
+    if req["service_type"] == "hospital_escort":
+        to_h = tmap.get((req["home_node"], req["hospital_node"]))
+        if to_h is not None:
+            bits.append(f"병원 도착 {_hhmm(a['arrive_min'] + round(to_h))} ≤ 예약 {_hhmm(req['appointment_min'])}"
+                        f"−{req['arrival_buffer_min']}분")
+    bits.append(f"자격 {SERVICE_KO[req['service_type']]}")
+    return " · ".join(bits)
+
+
+def _approve(rids: list[str], approve_inst: dict, plan: list[dict], seen_version: int, approve_basis,
+             reject: dict[str, str] | None = None) -> None:
+    """고른 건을 승인(수락), reject 는 거부(사유 필수). 저장소가 그날 확정 전체와 함께 다시 검사한다."""
+    from planner.approval import ACCEPT, REJECT, Decision
+    reject = reject or {}
+    decisions = [Decision(rid, ACCEPT) for rid in rids] + [Decision(rid, REJECT, why) for rid, why in reject.items()]
+    approver = _ss.get("auth_name") or _ss.get("approver") or "담당자"
+    idem = hashlib.sha256(json.dumps(
+        [date, d_sel["run_id"], approve_basis, seen_version, [(d.request_id, d.action, d.reason) for d in decisions],
+         sorted((a["request_id"], a["worker_id"], a["arrive_min"]) for a in plan if a["request_id"] in rids)],
+        ensure_ascii=False).encode()).hexdigest()
+    try:
+        res = _store.approve(date, approve_inst, plan, decisions, expected_version=seen_version, actor=approver,
+                             idempotency_key=idem, run_id=d_sel["run_id"], basis=approve_basis)
+    except Exception as e:
+        st.error(f"승인 처리 중 오류: {e}")
+        return
+    if res.ok:
+        for rid in rids + list(reject):
+            manual.pop(rid, None)
+            changes.pop(rid, None)
+        _ss[f"seen_version_{date}_{d_sel['run_id']}"] = res.schedule_version
+        _ss["dm_flash2"] = res.message
+        st.rerun()
+    st.error(res.message)
+    if res.violations:
+        st.dataframe(violation_frame(res.violations), width="stretch", hide_index=True)
+
+
+def _release_box() -> None:
+    """확정 해제(사유 필수). 승인하기 탭 맨 아래, 확정 일정이 규칙과 안 맞을 때도 보인다."""
+    if not confirmed:
+        return
+    with st.expander(f"확정 해제 (사유 꼭 적기) · 확정된 매칭 {len(confirmed)}건 · 일정 버전 {_store.schedule_version(date)}"):
+        lab = {c["request_id"]: f"{c['request_id']} · {worker_label(c['worker_id'], _wnames)} · {_hhmm(c['arrive_min'])}"
+               for c in confirmed}
+        rel_id = st.selectbox("해제할 요청", list(lab), format_func=lab.get, key=f"rel_{date}")
+        rel_reason = st.text_input("해제 사유", key=f"rel_reason_{date}")
+        if st.button("확정 해제", disabled=not rel_reason.strip()):
+            _store.release(date, rel_id, actor=_ss.get("auth_name") or _ss.get("approver") or "담당자",
+                           reason=rel_reason.strip())
+            st.rerun()
+        if not FIELD and st.button("이 날짜 확정 모두 해제", help="실험용. 기록은 남음"):
+            _store.reset_date(date, actor=_ss.get("auth_name") or _ss.get("approver") or "담당자")
+            st.rerun()
+
+
+def _tab_approve() -> None:
+    if not ok_sel:
+        _not_usable_box()
+        return
+    if _ss.get("dm_flash2"):
+        st.success(_ss.pop("dm_flash2"))
+    if algo != "AI 최적화":
+        st.warning(f"지금 {algo} 매칭안을 승인하려고 함. AI 최적화 안이 아님")
+    plan = proposal
+    approve_inst = inst_d
+    approve_basis = None
+    # 대중교통 인력: 기본은 대략값(모형). 실제 조회를 마친 안을 고르면 실제 값이 든 입력으로 바꾼다.
+    if transit_share > 0 and plan:
+        from app._approval_rows import requery_choice
+        _rq_raw = _ss.get(f"wchk|{date}|{algo}|{transit_share}|{d_sel['run_id']}")
+        _rq = requery_choice(_rq_raw)
+        if _rq is not None and not manual and not changes:
+            _use = st.radio("승인할 시각", ["실제 조회 반영안", "대략값으로 계산한 안"], horizontal=True,
+                            key=f"rq_use_{d_sel['run_id']}",
+                            help="실제 조회 반영안: 대중교통 연결 구간을 실제로 조회해 늦어지는 일정만 시각을 늦춘 안. "
+                                 "승인할 때도 실제 조회값으로 다시 검사함")
+            if _use == "실제 조회 반영안":
+                plan, approve_inst, approve_basis = _rq["proposal"], _rq["instance"], "transit_actual"
+        elif _rq_raw:
+            st.warning("대중교통 구간 실제 확인에서 모든 구간이 확인되지 않음. 아래 시각은 대략값")
+        else:
+            st.info("대중교통으로 이동하는 돌보미가 있음. 아래 시각은 대략값"
+                    + ("" if FIELD else " · 맨 아래 '대중교통 구간 실제 확인'으로 확인 가능"))
+    plan_pending = [a for a in plan if a["request_id"] not in confirmed_ids]
+    # 담당자가 이 매칭안을 처음 본 시점의 일정 버전. 그사이 다른 승인이 있으면 오래된 화면으로 보고 막는다(PRD 7장).
+    seen_key = f"seen_version_{date}_{d_sel['run_id']}"
+    current_version = _store.schedule_version(date)
+    seen_version = _ss.setdefault(seen_key, current_version)
+    if seen_version != current_version:
+        st.warning("이 화면을 연 뒤에 일정이 바뀜(다른 승인·해제). 최신 일정으로 다시 본 뒤 결정")
+        if st.button("최신 일정으로 다시 보기"):
+            _ss[seen_key] = current_version
+            st.rerun()
+        return
+    if not plan_pending:
+        st.info("승인 기다리는 매칭이 없음")
+        _release_box()
+        return
+
+    # 줄마다 결정(수락·거부·보류)과 거부 사유. '모두 수락으로 채우기'는 표를 다시 그려 채운다.
+    dkey = f"dm_dec|{date}|{d_sel['run_id']}|{current_version}"
+    dec: dict[str, dict] = _ss.setdefault(dkey, {})
+    vkey = dkey + "|v"
+    _ss.setdefault(vkey, 0)
+
+    def _fill_accept() -> None:
+        for a_ in plan_pending:
+            dec[a_["request_id"]] = {"결정": "수락", "거부 사유": dec.get(a_["request_id"], {}).get("거부 사유", "")}
+        _ss[vkey] += 1
+
+    t1, t0, t2, t3 = st.columns([2.2, 1.2, 1.4, 1.1], vertical_alignment="center")
+    t1.markdown(f"<div class='dm-h'>승인 기다림 {len(plan_pending)}건</div>", unsafe_allow_html=True)
+    # 로그인하지 않았으면 누가 승인하는지 적는다(감사 기록에 남는다). 로그인했으면 칸 없이 그 이름을 쓴다.
+    _ss.setdefault("approver", "담당자")
+    actor_input("승인자", where=t0, label_visibility="collapsed", placeholder="승인자 이름", key="approver")
+    t2.button("모두 수락으로 채우기", key="dm_ap_fill", width="stretch", on_click=_fill_accept)
+    go = t3.button("승인 적용", key="dm_ap_apply", type="primary", width="stretch")
+
+    rows = []
+    for a in plan_pending:
+        rid = a["request_id"]
+        r = req_by_id.get(rid, {})
+        when, _ = _when(rid, a)
+        d0 = dec.get(rid, {})
+        rows.append({"요청": rid, "어르신 · 서비스": f"{elder_label(r.get('beneficiary_id'), _enames)} · "
+                                                f"{SERVICE_KO.get(r.get('service_type'), '')}",
+                     "돌보미": worker_label(a["worker_id"], _wnames), "시간": when,
+                     "표시": "직접 매칭" if a.get("manual") else ("돌보미 바꿈" if a.get("modified") else ""),
+                     "결정": d0.get("결정", "보류"), "거부 사유": d0.get("거부 사유", "")})
+    edited = st.data_editor(
+        pd.DataFrame(rows), hide_index=True, width="stretch", key=f"dm_ap_ed|{dkey}|{_ss[vkey]}",
+        disabled=["요청", "어르신 · 서비스", "돌보미", "시간", "표시"],
+        column_config={"결정": st.column_config.SelectboxColumn(options=DECISIONS, required=True, width="small"),
+                       "거부 사유": st.column_config.TextColumn(help="거부할 때 꼭 적기")})
+    for row in edited.to_dict("records"):
+        dec[row["요청"]] = {"결정": row["결정"] or "보류", "거부 사유": (row["거부 사유"] or "").strip()}
+    st.caption("돌보미를 바꾸면 승인할 때 규칙을 다시 검사함 · 수락한 건만 확정됨")
+
+    if go:
+        acc = [r_["요청"] for r_ in rows if dec[r_["요청"]]["결정"] == "수락"]
+        rej = {r_["요청"]: dec[r_["요청"]]["거부 사유"] for r_ in rows if dec[r_["요청"]]["결정"] == "거부"}
+        no_why = [rid for rid, why in rej.items() if not why]
+        if no_why:
+            st.error("거부 사유를 적어 주세요: " + ", ".join(no_why))
+        elif not acc and not rej:
+            st.warning("수락하거나 거부한 건이 없음. '결정' 칸을 고르거나 '모두 수락으로 채우기'를 누름")
+        else:
+            for rid in [x for x in rej if x in manual]:      # 직접 매칭은 아직 저장 전이라 지우기만 한다
+                manual.pop(rid, None)
+                rej.pop(rid)
+            if acc or rej:
+                _approve(acc, approve_inst, plan, seen_version, approve_basis, reject=rej)
+            else:
+                st.rerun()
+
+    # 한 건 자세히 보고 돌보미 바꾸기
+    lab = {i: f"{r_['요청']} · {r_['어르신 · 서비스']} · {r_['돌보미']}" for i, r_ in enumerate(rows)}
+    with st.container(border=True, key="dm_card"):
+        fi = st.selectbox("자세히 볼 매칭", list(lab), format_func=lab.get, key=f"dm_ap_focus_{date}")
+        a = plan_pending[min(fi or 0, len(plan_pending) - 1)]
+        rid = a["request_id"]
+        r = req_by_id.get(rid, {})
+        from app._request_card import CSS as CARD_CSS, card_html, request_fields
+        badge = _state_of(a)
+        end = next((t["end_min"] for t in d_sel["timelines"] if t.get("request_id") == rid), None) \
+            if not a.get("modified") else None
+        prev_run = _store.previous_run(date, algo, d_sel["run_id"])
+        before = {x["request_id"]: x for x in (prev_run["assignments"] if prev_run else [])}.get(rid)
+        vs = ("처음 매칭" if prev_run is None else "새로 매칭" if before is None
+              else f"돌보미 바뀜({worker_label(before['worker_id'], _wnames)})" if before["worker_id"] != a["worker_id"]
+              else f"시각 바뀜({_hhmm(before['arrive_min'])})" if int(before["arrive_min"]) != int(a["arrive_min"])
+              else "지난 매칭과 같음")
+        info = [("돌보미", worker_label(a["worker_id"], _wnames)), ("도착", _hhmm(a["arrive_min"]))]
+        if end is not None:
+            info.append(("끝나는 때", _hhmm(end)))
+        if r:
+            info.append(("근거", _basis(r, a)))
+        info.append(("지난 매칭과 비교", vs))
+        left, right = st.columns([1, 1.3], gap="medium")
+        left.markdown(CARD_CSS + f"<div class='rc-hd'><span class='nm'>매칭 카드 · {SERVICE_KO.get(r.get('service_type'), '')}</span>"
+                      f"<span class='rl-bd' style='background:#e6f1fb;color:#0c447c;border-radius:6px;padding:0 7px;"
+                      f"font-size:0.75rem'>{badge}</span><span class='id'>{html.escape(rid)}</span></div>"
+                      "<table class='dm-mt'>" + "".join(f"<tr><td class='lb'>{html.escape(k)}</td>"
+                                                       f"<td class='v'>{html.escape(v)}</td></tr>" for k, v in info)
+                      + "</table>", unsafe_allow_html=True)
+        cands = _cands(rid, prefer=int(a["arrive_min"]))
+        cl = {i: f"{worker_label(c['worker_id'], _wnames)} · {_hhmm(c['arrive_min'])} 도착" for i, c in enumerate(cands)}
+        cur = next((i for i, c in enumerate(cands) if c["worker_id"] == a["worker_id"]), None)
+        if cl:
+            ci = left.selectbox("바꿀 돌보미", list(cl), format_func=cl.get, index=cur if cur is not None else 0,
+                                key=f"dm_chg_{rid}_{a['worker_id']}",
+                                help="규칙을 지키는 돌보미만 보임. 승인할 때 다시 검사함")
+            pick = cands[ci]
+            if pick["worker_id"] != a["worker_id"] or int(pick["arrive_min"]) != int(a["arrive_min"]):
+                if a.get("manual"):
+                    manual[rid] = {"worker_id": pick["worker_id"], "arrive_min": int(pick["arrive_min"])}
+                else:
+                    changes[rid] = {"worker_id": pick["worker_id"], "arrive_min": int(pick["arrive_min"])}
+                st.rerun()
+        else:
+            left.caption("바꿀 수 있는 다른 돌보미 없음")
+        vals, evd = request_fields(_store, DATA, rid)
+        if not vals.get("service_type") and r:
+            vals["service_type"] = r.get("service_type")
+        right.markdown(CARD_CSS + card_html(vals, {}, elder=elder_label(r.get("beneficiary_id"), _enames)),
+                       unsafe_allow_html=True)
+
+    if transit_share > 0 and not FIELD:
+        _transit_check()
+    _release_box()
+
+
+# 대중교통 인력 이동 실제 확인(docs/travel_modes_plan.md 3-2의 3번). 매칭안이 지나는 연결 구간만 ODsay 로 조회한다.
+def _transit_check() -> None:
+    with st.expander("대중교통 구간 실제 확인"):
+        _ck = f"wchk|{date}|{algo}|{transit_share}|{d_sel['run_id']}"
+        if st.button("연결 구간 실제 조회", key=f"chk_btn_{date}", type="primary"):
+            import os
+
+            from dotenv import load_dotenv
+
+            from adapters import worker_transit as _wt
+            load_dotenv(ROOT / ".env")
+            try:
+                from f0.apiclient import PlatformClient
+                _q, _lr, _wk = _wt.live_tools(ROOT / "data" / "raw", DATA / "nodes.csv",
+                                              os.environ.get("OSRM_FOOT_URL") or None, PlatformClient())
+                with st.spinner("연결 구간을 조회하고 다시 확인하는 중…"):
+                    _ss[_ck] = _wt.confirm_plan(inst_d, d_sel["assignments"], query=_q, load_raw=_lr, walk_km=_wk,
+                                                walk_kmh=float(_wmodel.get("walk_kmh", 4.0)))
+                    _ss[_ck]["foot_down"] = _wk.state.get("up") is False
+            except Exception as e:      # 조회 실패를 '확인됨'으로 바꾸지 않는다
+                st.error(f"실제 확인을 하지 못함: {type(e).__name__}")
+            else:
+                st.rerun()              # 위쪽 '승인할 시각' 고르기가 바로 보이게 다시 그린다
+        _res = _ss.get(_ck)
+        if not _res:
+            return
+        first = {a["request_id"]: a for a in _res["first_plan"]}
+        last = {a["request_id"]: a for a in _res["plan"]}
+        r_last = _res["rounds"][-1]
+        if _res["confirmed"]:
+            st.success(f"모든 연결 구간({r_last['n_legs']}개)을 실제 값으로 확인했고 규칙을 지킴. "
+                       f"시각이 바뀐 요청 {len(_res['retimed'])}건, 빠진 요청 {len(_res['dropped'])}건")
+        elif r_last["n_unchecked"]:
+            st.warning(f"연결 구간 {r_last['n_unchecked']}개를 조회하지 못함(인증키·호출 한도·경로 없음). 담당자 확인 필요")
+        else:
+            st.warning("정해진 횟수 안에 모든 구간이 확인된 안을 만들지 못함. 담당자 확인 필요")
+        ch = []
+        for rid in _res["retimed"]:
+            if rid in first and rid in last:
+                ch.append({"요청": rid, "돌보미": worker_label(last[rid]["worker_id"], _wnames),
+                           "원래 도착": _hhmm(first[rid]["arrive_min"]),
+                           "실제 값 기준 도착": _hhmm(last[rid]["arrive_min"]), "바뀜": "시각 늦춤"})
+        for rid in _res["dropped"]:
+            if rid in first:
+                ch.append({"요청": rid, "돌보미": worker_label(first[rid]["worker_id"], _wnames),
+                           "원래 도착": _hhmm(first[rid]["arrive_min"]), "실제 값 기준 도착": "—",
+                           "바뀜": "시간창에 못 들어가 빠짐"})
+        if ch:
+            st.dataframe(pd.DataFrame(ch), width="stretch", hide_index=True)
+        st.dataframe(pd.DataFrame([{"회차": r["round"], "연결 구간": r["n_legs"], "새로 조회": r["called"],
+                                    "확인": r["n_checked"], "확인 실패": r["n_unchecked"],
+                                    "실제−대략값 평균(분)": r["mean_diff_min"], "최대(분)": r["max_diff_min"],
+                                    "실제 값으로 규칙": "지킴" if r["ok"] else "어긋남",
+                                    "늦어지는 요청": ", ".join(r["late_requests"])} for r in _res["rounds"]]),
+                     width="stretch", hide_index=True)
+        if _res.get("foot_down"):
+            st.caption("도보 경로 서버가 꺼져 있어 도보 시간은 비교하지 못함")
+
+
+# ── 돌보미별 하루 일정(매칭하기 탭) ─────────────────────────────────────────
+# 하루 일정 막대 색은 dataviz 기본 팔레트(범주형 1~4번), 밝은·어두운 화면 모두 검사했다.
 def _is_dark() -> bool:
     try:
         return (st.context.theme.type or "light") == "dark"
@@ -501,13 +1033,8 @@ SKILL_KO = {"hospital_escort": "병원동행", "household_support": "가사"}
 
 
 def _segments(worker_id: str, w: dict, timelines: list[dict]) -> list[tuple[int, int, str, str]]:
-    """인력 한 명의 하루를 (시작분, 끝분, 종류, 요청) 구간으로 나눈다.
-
-    분 단위로 칠한다. 구간을 그냥 이어 붙이면 휴게와 서비스가 겹칠 때 폭 합이 100%를 넘는다
-    (중복을 먼저 지우고 칠해야 한다). 우선순위: 서비스 > 이동 > 휴게 > 빈 시간.
-    """
+    """돌보미 한 명의 하루를 (시작분, 끝분, 종류, 요청) 구간으로 나눈다. 우선순위: 서비스 > 이동 > 휴게 > 빈 시간."""
     shift_s, shift_e = int(w["shift_start_min"]), int(w["shift_end_min"])
-    # 휴게는 휴게창(12~14시)과 근무가 겹치는 시간 중 30분(2026-12-05). 창 안 가장 이른 빈 시간을 휴게로 칠한다(검증기와 같은 규칙).
     from planner.breaks import slot as break_slot
     mine = [t for t in timelines if t.get("worker_id") == worker_id]
     brk_s = break_slot([(int(t["arrive_min"]) - int(t["travel_min"]), int(t["end_min"])) for t in mine], w)
@@ -527,9 +1054,7 @@ def _segments(worker_id: str, w: dict, timelines: list[dict]) -> list[tuple[int,
                 note[i] = text
 
     fill(brk_s, brk_e, "휴게")
-    for t in timelines:
-        if t.get("worker_id") != worker_id:
-            continue
+    for t in mine:
         arrive, end = int(t["arrive_min"]), int(t["end_min"])
         kind = "병원동행" if t.get("service_type") == "hospital_escort" else "가사지원"
         rid = str(t.get("request_id", ""))
@@ -546,9 +1071,6 @@ def _segments(worker_id: str, w: dict, timelines: list[dict]) -> list[tuple[int,
     return out
 
 
-from app._names import worker_label, worker_names  # noqa: E402
-
-
 def _timeline_html(worker_id: str, w: dict, timelines: list[dict]) -> str:
     shift_s, shift_e = int(w["shift_start_min"]), int(w["shift_end_min"])
     span = max(1, shift_e - shift_s)
@@ -559,8 +1081,7 @@ def _timeline_html(worker_id: str, w: dict, timelines: list[dict]) -> str:
                  f'background:{PALETTE[kind]};vertical-align:top;" title="{tip}"></div>')
     skills = "·".join(SKILL_KO.get(x, x) for x in w.get("skills", []))
     mode = " · 대중교통 이동" if w.get("travel_mode") == "transit" else ""
-    from app._names import worker_label, worker_names
-    return (f'<div style="font-size:0.85rem;margin:2px 0 3px;"><b>{worker_label(worker_id, worker_names(_store))}</b> '
+    return (f'<div style="font-size:0.85rem;margin:2px 0 3px;"><b>{html.escape(worker_label(worker_id, _wnames))}</b> '
             f'<span style="color:{MUTED};">{skills} · 근무 {_hhmm(shift_s)}~{_hhmm(shift_e)}{mode}</span></div>'
             f'<div style="height:26px;border-radius:4px;overflow:hidden;white-space:nowrap;">{bars}</div>'
             f'<div style="margin-bottom:10px;"></div>')
@@ -573,547 +1094,225 @@ def _hour_ticks(shift_s: int, shift_e: int) -> str:
     for h in hours:
         left = (h * 60 - shift_s) / span * 100
         shift = "0" if h == hours[0] else ("-100%" if h == hours[-1] else "-50%")
-        marks += (f'<span style="position:absolute;left:{left:.2f}%;transform:translateX({shift});">'
-                  f'{h}시</span>')
+        marks += f'<span style="position:absolute;left:{left:.2f}%;transform:translateX({shift});">{h}시</span>'
     return (f'<div style="position:relative;height:16px;font-size:0.72rem;color:{MUTED};'
             f'margin:0 0 2px;">{marks}</div>')
 
 
-def _unassigned_rows(d: dict) -> list[dict]:
-    """못 맡은 요청 표. 엔진 사유에 더해, 빈 일정의 자격 인력이면 가능했는지 다시 시험한 쉬운 설명을 붙인다."""
+def _timeline_block() -> None:
+    st.markdown("<div class='dm-h' style='margin-top:14px'>돌보미별 하루 일정 "
+                "<span style='font-weight:400;color:#5b6475;font-size:0.85rem'>· 빈 칸 = 더 맡을 수 있는 시간</span></div>",
+                unsafe_allow_html=True)
+    d = d_sel
+    assigned_wids = {x["worker_id"] for x in d["assignments"]}
+    workers_map = {w["worker_id"]: w for w in d["inst"].workers}
+    busy = [wid for wid in workers_map if wid in assigned_wids]
+    show_all = st.toggle(f"모든 돌보미 보기 ({len(busy)}명)", value=False, key=f"all_{algo}")
+    show_wids = busy if show_all else busy[:8]
+    legend = "　".join(
+        f'<span style="display:inline-block;width:14px;height:14px;background:{PALETTE[k]};'
+        f'border-radius:3px;vertical-align:middle;"></span> {k}' for k in KINDS)
+    st.markdown(f'<div style="font-size:0.85rem;margin-bottom:8px;">{legend}</div>', unsafe_allow_html=True)
+    if show_wids:
+        w0 = workers_map[show_wids[0]]
+        st.markdown(_hour_ticks(int(w0["shift_start_min"]), int(w0["shift_end_min"]))
+                    + "".join(_timeline_html(wid, workers_map[wid], d["timelines"]) for wid in show_wids),
+                    unsafe_allow_html=True)
+    with st.expander("일정을 표로 보기"):
+        rows_t = [{"돌보미": worker_label(wid, _wnames), "시작": _hhmm(sa), "끝": _hhmm(sb), "하는 일": kind, "요청": text}
+                  for wid in show_wids
+                  for sa, sb, kind, text in _segments(wid, workers_map[wid], d["timelines"]) if kind != "빈 시간"]
+        st.dataframe(pd.DataFrame(rows_t), width="stretch", hide_index=True)
+
+
+# ── 탭 4: 매칭 불가 처리 ──────────────────────────────────────────────────
+CERTAINTY_KO = {"verified": "확인됨", "diagnostic": "추정"}
+
+
+def _unassigned_rows() -> list[dict]:
+    """매칭 불가 표. 엔진 사유에 더해, 빈 일정의 자격 돌보미면 가능했는지 다시 시험한 쉬운 설명을 붙인다."""
     import importlib
 
     import simulator.experiment as ex
-    # 배포 서버는 프로세스를 다시 시작하지 않고 화면 파일만 다시 읽는다. 예전 simulator.experiment 가
-    # 메모리에 남아 있으면 진단 함수가 없으므로 한 번 다시 읽는다(2026-11-12 배포에서 ImportError 확인).
+    # 배포 서버는 프로세스를 다시 시작하지 않고 화면 파일만 다시 읽는다. 예전 모듈이 남아 있으면 한 번 다시 읽는다.
     if not hasattr(ex, "idle_check"):
         ex = importlib.reload(ex)
-    inst_d = d["inst"].as_instance()
-    req_by_id = {r_["request_id"]: r_ for r_ in inst_d["requests"]}
-    idle_ko = {"CAPACITY": "다른 일정과 겹침 (인력이 더 있으면 가능)",
-               "BREAK": "점심 휴게 시간과 겹침",
-               "WINDOW": "희망 시간이 근무시간과 안 맞음",
-               "NO_SKILL": "자격 맞는 인력 없음", "ROUTE": "이동경로 확인 불가"}
-
-    def explain(r_: dict | None) -> str:
-        # 진단은 보조 정보다. 실패하면 지어내지 않고 '진단 불가'로 둔다(화면 전체를 멈추지 않음).
-        if not r_:
-            return "진단 불가"
-        try:
-            return idle_ko.get(ex.idle_check(r_, inst_d["workers"], tmap, wt), "진단 불가")
-        except Exception:
-            return "진단 불가"
-
+    rq = {r_["request_id"]: r_ for r_ in inst_d["requests"]}
+    idle_ko = {"CAPACITY": "다른 일정과 겹침 (돌보미가 더 있으면 가능)", "BREAK": "점심 휴게 시간과 겹침",
+               "WINDOW": "희망 시간이 근무시간과 안 맞음", "NO_SKILL": "자격 맞는 돌보미 없음", "ROUTE": "이동경로 확인 불가"}
     try:
         from planner.travel_modes import worker_travels
         tmap = ex._travel_map(inst_d["travel"])
         wt = worker_travels(inst_d, tmap)
     except Exception:
         tmap, wt = None, None
-    decided = _store.unassigned_decisions(date)
-    rows = []
 
-    def _open(dec) -> bool:          # 결정 안 했거나 보류 = 아직 처리할 것
-        return dec is None or dec["decision"] == "보류"
+    def explain(r_: dict | None) -> str:
+        # 진단은 보조 정보다. 실패하면 지어내지 않고 '진단 불가'로 둔다.
+        if not r_ or tmap is None:
+            return "진단 불가"
+        try:
+            return idle_ko.get(ex.idle_check(r_, inst_d["workers"], tmap, wt), "진단 불가")
+        except Exception:
+            return "진단 불가"
 
     def _order(u):
-        r_ = req_by_id.get(u["request_id"]) or {}
+        r_ = rq.get(u["request_id"]) or {}
         hi = int(r_.get("priority", 1)) >= 2
-        op = _open(decided.get(u["request_id"]))
-        # 높음·미결정 → 일반·미결정 → 결정함, 같은 묶음은 늦어도 시작할 시각 순
+        op = _open_dec(u["request_id"])
+        # 긴급·미결정 → 일반·미결정 → 결정함, 같은 묶음은 늦어도 시작할 시각 순
         return (0 if hi and op else 1 if op else 2, int(r_.get("latest_start_min", 0)), u["request_id"])
 
-    for u in sorted(d["unassigned"], key=_order):
-        r_ = req_by_id.get(u["request_id"])
+    rows = []
+    for u in sorted(unassigned, key=_order):
+        r_ = rq.get(u["request_id"])
         dec = decided.get(u["request_id"])
+        hi = bool(r_) and int(r_.get("priority", 1)) >= 2
         rows.append({
+            "분류": _cat(u),
             "요청": u["request_id"],
+            "어르신": elder_label(r_["beneficiary_id"], _enames) if r_ else "",
             "서비스": SERVICE_KO.get(r_["service_type"], "") if r_ else "",
             "희망 시작": f"{_hhmm(r_['earliest_start_min'])}~{_hhmm(r_['latest_start_min'])}" if r_ else "",
-            "우선순위": (("높음 · 먼저 처리" if _open(dec) else "높음") if int(r_.get("priority", 1)) >= 2
-                         else "일반") if r_ else "",
-            # 엔진이 빈 일정 시험(planner.diagnose)으로 붙인 설명을 먼저 쓴다. 없으면(예전 결과) 화면에서 다시 시험한다.
-            "왜 못 맡았나": u.get("detail") or (explain(r_) if tmap is not None else "진단 불가"),
-            "확실성": {"verified": "확인됨 (누가 맡아도 불가능)", "diagnostic": "추정",
-                       "unknown": "미상"}.get(u.get("certainty"), u.get("certainty", "")),
-            "처리 결정": (dec["decision"] + (f" — {dec['memo']}" if dec["memo"] else "")) if dec else "아직 안 정함",
+            "긴급": ("긴급 · 먼저 처리" if _open_dec(u["request_id"]) else "긴급") if hi else "",
+            "왜 못 맡았나": u.get("detail") or explain(r_),
+            "확실한 정도": CERTAINTY_KO.get(u.get("certainty"), "확인 불가"),
+            "처리": dec["decision"] if dec else "처리 전",
+            "메모": dec["memo"] if dec else "",
+            "마지막 기록": f"{dec['updated_at'][5:16].replace('-', '/').replace('T', ' ')} · {dec['actor']}" if dec else "",
         })
     return rows
 
 
-def _decision_form(a: str, d: dict, urows: list[dict]) -> None:
-    """못 맡은 요청마다 담당자 처리 결정을 남긴다(AI 는 정하지 않는다). 결정은 방식과 상관없이 요청에 붙는다."""
+DEC_COLOR = {"보호자에게 연락": ("#e1f5ee", "#085041"), "연계 기관에 연락": ("#eeedfe", "#3c3489"),
+             "다른 날로 옮김": ("#faeeda", "#633806"), "대기": ("#f1efe8", "#444441"),
+             "처리 전": ("#fcebeb", "#791f1f")}
+
+
+@st.cache_data(show_spinner=False)
+def _base_requests(stamp: str) -> dict[str, dict]:
+    """처리 기록에 어르신·돌봄하는 날을 붙이려고 가상 요청 파일을 한 번 읽는다(stamp 는 캐시 키)."""
+    p = DATA / "requests.csv"
+    if not p.exists():
+        return {}
+    df = pd.read_csv(p, dtype={"request_id": str, "beneficiary_id": str})
+    df = df.rename(columns={"service": "service_type"})          # 가상 요청 파일의 칸 이름은 service
+    return {r["request_id"]: r for r in df[["request_id", "beneficiary_id", "service_type"]].to_dict("records")}
+
+
+def _decision_log_block() -> None:
+    """처리 기록: 남긴 모든 처리 결정(감사 기록). 기간·남긴 사람·처리로 골라 본다."""
     from store.db import UNASSIGNED_DECISIONS
-    open_n = sum(1 for r_ in urows if r_["처리 결정"] == "아직 안 정함" or r_["처리 결정"].startswith("보류"))
-    with st.expander(f"못 맡은 요청 처리 결정 남기기 (아직 안 정함·보류 {open_n}건)", expanded=open_n > 0):
-        st.caption("어떻게 처리할지 정해 기록해 두면 '오늘의 현황'의 '먼저 볼 것'에서 빠집니다. "
-                   "'보류'는 아직 정하지 않은 것으로 남습니다. 기록은 모두 남고 나중에 바꿀 수 있습니다.")
-        label = {r_["요청"]: f"{r_['요청']} · {r_['서비스']} {r_['희망 시작']} · {r_['처리 결정']}" for r_ in urows}
-        c1, c2 = st.columns([3, 2])
-        rid = c1.selectbox("요청", list(label), format_func=label.get, key=f"dec_rid_{a}")
-        choice = c2.selectbox("처리 결정", list(UNASSIGNED_DECISIONS) + ["결정 지우기"], key=f"dec_choice_{a}")
-        c3, c4 = st.columns([3, 2])
-        memo = c3.text_input("메모 (예: 병원에 11시로 변경 문의, 딸이 동행)", key=f"dec_memo_{a}")
-        actor = actor_input("담당자", where=c4, key=f"dec_actor_{a}")
-        if st.button("처리 결정 저장", key=f"dec_save_{a}", disabled=not actor.strip()):
+    log = _store.decision_log()
+    base = _base_requests(_data_stamp())
+    extra = {q["request_id"]: q for q in _store.ready_requests()}
+    rows = []
+    for e in log:
+        d_ = e["detail"] or {}
+        q = extra.get(e["entity_id"]) or base.get(e["entity_id"]) or {}
+        ben = q.get("beneficiary_id") or (q.get("payload") or {}).get("beneficiary_id")
+        svc = q.get("service_type") or (q.get("payload") or {}).get("service_type")
+        sday = e.get("service_date") or ""
+        rows.append({"_day": e["at"][:10], "남긴 때": f"{int(e['at'][5:7])}/{int(e['at'][8:10])} {e['at'][11:16]}",
+                     "남긴 사람": e["actor"], "요청": e["entity_id"],
+                     "어르신 · 돌봄하는 날": f"{elder_label(ben, _enames) if ben else ''}"
+                                         f"{' · ' + SERVICE_KO.get(svc, '') if svc else ''}"
+                                         f" · {int(sday[5:7])}/{int(sday[8:10])}" if sday else "",
+                     "처리": d_.get("decision") or "결정 지움", "메모": d_.get("memo") or ""})
+    st.markdown(f"<div class='dm-h' style='margin-top:18px;padding-top:12px;border-top:1px solid #d8dbe2'>처리 기록 "
+                f"<span style='font-weight:400;color:#5b6475;font-size:0.85rem'>· 모든 날짜 {len(rows)}건</span></div>",
+                unsafe_allow_html=True)
+    if not rows:
+        st.markdown("<div style='color:#6b7383;font-size:0.9rem'>아직 남긴 기록 없음</div>", unsafe_allow_html=True)
+        return
+    days = sorted({r_["_day"] for r_ in rows}, reverse=True)
+    people_ = sorted({r_["남긴 사람"] for r_ in rows})
+    acts = [x for x in UNASSIGNED_DECISIONS if any(r_["처리"] == x for r_ in rows)] + \
+        sorted({r_["처리"] for r_ in rows} - set(UNASSIGNED_DECISIONS))
+    f1, f2, f3, f4 = st.columns([1.3, 1.1, 1.3, 1], vertical_alignment="bottom")
+    fd = f1.selectbox("기간", ["전체 기간"] + days, key="dm_log_day",
+                      format_func=lambda x: x if x == "전체 기간" else f"{int(x[5:7])}/{int(x[8:10])}({WEEK[dt.date.fromisoformat(x).weekday()]})")
+    fw = f2.selectbox("남긴 사람", ["모두"] + people_, key="dm_log_who")
+    fa = f3.selectbox("처리", ["모두"] + acts, key="dm_log_act")
+    show = [r_ for r_ in rows if (fd == "전체 기간" or r_["_day"] == fd) and (fw == "모두" or r_["남긴 사람"] == fw)
+            and (fa == "모두" or r_["처리"] == fa)]
+    df = pd.DataFrame(show or [{}]).drop(columns=["_day"], errors="ignore")
+    f4.download_button("CSV 내려받기", df.to_csv(index=False).encode("utf-8-sig"), key="dm_log_csv",
+                       file_name="unmatched-decisions.csv", mime="text/csv", width="stretch", disabled=not show)
+    if not show:
+        st.markdown("<div style='color:#6b7383;font-size:0.9rem'>고른 조건에 맞는 기록 없음</div>", unsafe_allow_html=True)
+        return
+    st.dataframe(df.style.map(lambda v: f"background-color:{DEC_COLOR[v][0]};color:{DEC_COLOR[v][1]};font-weight:600"
+                              if v in DEC_COLOR else "", subset=["처리"]),
+                 width="stretch", hide_index=True, height=min(35 * (len(df) + 1) + 3, 420))
+
+
+def _tab_unassigned() -> None:
+    from store.db import UNASSIGNED_DECISIONS
+    if not ok_sel:
+        _not_usable_box()
+        _decision_log_block()
+        return
+    if not unassigned:
+        st.success("매칭 불가 요청이 없음")
+        _decision_log_block()
+        return
+    urows = _unassigned_rows()
+    hi_open = [r_["요청"] for r_ in urows if r_["긴급"] == "긴급 · 먼저 처리"]
+    if _focus == "decide" and hi_open:
+        st.warning(f"처리 결정이 필요한 긴급 {len(hi_open)}건: {', '.join(hi_open)}")
+    n_todo = sum(1 for r_ in urows if r_["처리"] == "처리 전")
+    states = {"처리 전": n_todo, "처리함": len(urows) - n_todo}
+    if _ss.get("dm_un_state") not in states:
+        _ss["dm_un_state"] = "처리 전" if n_todo else "처리함"
+    f1, f2 = st.columns([1.4, 2.6], vertical_alignment="center")
+    f1.segmented_control("처리", list(states), key="dm_un_state", label_visibility="collapsed",
+                         format_func=lambda s_: f"{s_} {states[s_]}")
+    n = {c: sum(1 for r_ in urows if r_["분류"] == c) for c in CATS}
+    f2.markdown("<div style='text-align:right'>" + _chips([(c, CATS[c][1], CATS[c][2]) for c in CATS if n[c]])
+                + _tip(" / ".join(f"{c}: {CAT_TIP[c]}" for c in CATS)) + "</div>", unsafe_allow_html=True)
+    state = _ss.get("dm_un_state") or "처리 전"
+    show = [r_ for r_ in urows if (r_["처리"] == "처리 전") == (state == "처리 전")]
+    if show:
+        tdf = pd.DataFrame([{"요청": r_["요청"], "어르신 · 서비스": f"{r_['어르신']} · {r_['서비스']}",
+                             "원하는 시간": r_["희망 시작"], "긴급": r_["긴급"], "분류": r_["분류"],
+                             "매칭 안 된 이유": r_["왜 못 맡았나"], "처리": r_["처리"],
+                             "마지막 기록": r_["마지막 기록"] + (f" · {r_['메모']}" if r_["메모"] else "")} for r_ in show])
+        st.dataframe(tdf.style.map(lambda v: f"background-color:{CATS[v][1]};color:{CATS[v][2]};font-weight:600"
+                                   if v in CATS else "", subset=["분류"])
+                     .map(lambda v: f"background-color:{DEC_COLOR[v][0]};color:{DEC_COLOR[v][1]};font-weight:600"
+                          if v in DEC_COLOR else "", subset=["처리"])
+                     .map(lambda v: "color:#633806;font-weight:600" if v else "", subset=["긴급"]),
+                     width="stretch", hide_index=True, height=min(35 * (len(tdf) + 1) + 3, 420))
+    else:
+        st.info(f"‘{state}’ 요청이 없음")
+
+    # 처리 방법 고르고 기록 남기기(AI 는 정하지 않는다). 결정은 방식과 상관없이 요청에 붙는다.
+    a = algo
+    pick_rows = show or urows
+    label = {r_["요청"]: f"{r_['요청']} · {r_['어르신']} · {r_['서비스']} {r_['희망 시작']} · {r_['처리']}"
+             for r_ in pick_rows}
+    with st.container(border=True, key="dm_decide"):
+        rid = st.selectbox("처리할 요청", list(label), format_func=label.get, key=f"dec_rid_{a}")
+        r0 = next(r_ for r_ in pick_rows if r_["요청"] == rid)
+        st.markdown(f"<div class='dm-h'>{html.escape(r0['어르신'])} · {html.escape(r0['서비스'])} · "
+                    f"{int(date[5:7])}/{int(date[8:10])} {html.escape(r0['희망 시작'])} — 어떻게 처리할까요"
+                    + _tip("정해 두면 오늘의 현황 '놓치고 있는 일'에서 빠짐. 대기는 아직 해결 안 된 것으로 남음. "
+                           "기록은 모두 남고 나중에 바꿀 수 있음") + "</div>", unsafe_allow_html=True)
+        opts = list(UNASSIGNED_DECISIONS) + (["결정 지우기"] if r0["처리"] != "처리 전" else [])
+        choice = st.radio("처리 방법", opts, horizontal=True, key=f"dec_choice_{a}", label_visibility="collapsed")
+        c3, c4, c5 = st.columns([3, 1.2, 1], vertical_alignment="bottom")
+        memo = c3.text_input("메모", key=f"dec_memo_{a}", placeholder="통화 내용 등", label_visibility="collapsed")
+        actor = actor_input("처리자", where=c4, key=f"dec_actor_{a}", label_visibility="collapsed",
+                            placeholder="처리자 이름")
+        if c5.button("기록 남기기", key=f"dec_save_{a}", type="primary", width="stretch", disabled=not actor.strip()):
             _store.set_unassigned_decision(date, rid, None if choice == "결정 지우기" else choice,
                                            memo=memo, actor=actor)
-            st.success(f"{rid}: {choice} 저장했습니다.")
+            st.success(f"{rid}: {choice} 기록함")
             st.rerun()
+    _decision_log_block()
 
 
-def _render_day(a: str) -> None:
-    """한 방식의 인력별 하루 일정·못 맡은 요청."""
-    d = results[a]
-    assigned_wids = {x["worker_id"] for x in d["assignments"]}
-    workers_map = {w["worker_id"]: w for w in d["inst"].workers}
-    busy = [wid for wid in workers_map if wid in assigned_wids]
-    show_all = st.toggle("모든 인력 보기", value=False, key=f"all_{a}",
-                         help="기본은 배정이 있는 인력 8명만 보여줍니다.")
-    show_wids = busy if show_all else busy[:8]
-
-    legend = "　".join(
-        f'<span style="display:inline-block;width:14px;height:14px;background:{PALETTE[k]};'
-        f'border-radius:3px;vertical-align:middle;"></span> {k}' for k in KINDS)
-    st.markdown(f'<div style="font-size:0.85rem;margin-bottom:8px;">{legend}</div>',
-                unsafe_allow_html=True)
-    if show_wids:
-        w0 = workers_map[show_wids[0]]
-        html_rows = _hour_ticks(int(w0["shift_start_min"]), int(w0["shift_end_min"]))
-        html_rows += "".join(_timeline_html(wid, workers_map[wid], d["timelines"]) for wid in show_wids)
-        st.markdown(html_rows, unsafe_allow_html=True)
-    if not show_all and len(busy) > len(show_wids):
-        st.caption(f"배정이 있는 인력 {len(busy)}명 중 {len(show_wids)}명만 보여줍니다. "
-                   "'모든 인력 보기'를 켜면 다 보입니다.")
-
-    with st.expander("일정을 표로 보기"):
-        rows_t = [{"인력": worker_label(wid, worker_names(_store)), "시작": _hhmm(sa), "끝": _hhmm(sb), "하는 일": kind, "요청": text}
-                  for wid in show_wids
-                  for sa, sb, kind, text in _segments(wid, workers_map[wid], d["timelines"])
-                  if kind != "빈 시간"]
-        st.dataframe(pd.DataFrame(rows_t), width="stretch", hide_index=True)
-
-    if d["unassigned"]:
-        urows = _unassigned_rows(d)
-        n_rule = sum(1 for u in d["unassigned"] if u.get("certainty") == "verified")
-        n_room = sum(1 for u in d["unassigned"] if u.get("cause") == "CAPACITY")
-        n_person = sum(1 for u in d["unassigned"] if u.get("cause") == "PERSON_BUSY")
-        parts = [f"근무·휴게·자격 규칙 때문에 **누가 맡아도 불가능** {n_rule}건"]
-        if n_room:
-            parts.append(f"다른 일정과 겹쳐 **자리가 없음** {n_room}건(인력이 더 있으면 가능)")
-        if n_person:
-            parts.append(f"같은 어르신의 다른 일정과 겹침 {n_person}건")
-        st.markdown(f"**못 맡은 요청 {len(urows)}건** — " + ", ".join(parts))
-        st.dataframe(pd.DataFrame(urows), width="stretch", hide_index=True)
-        st.caption("'왜 못 맡았나'는 하루 일정이 빈 자격 인력에게 이 요청 하나만 넣어 본 결과입니다. "
-                   "그래도 안 되면 '확인됨', 혼자라면 되는데 다른 일정 때문에 못 넣었으면 '추정'입니다.")
-        _decision_form(a, d, urows)
-    else:
-        st.success("못 맡은 요청이 없습니다.")
-
-    if d["rep"].violations:
-        st.error("**규칙 위반 — 이 배정안은 사용할 수 없습니다.**")
-        vdf = violation_frame([v.as_dict() for v in d["rep"].violations])
-        st.dataframe(vdf, width="stretch", hide_index=True)
-
-
-tab_names = sorted(results.keys(), key=lambda k: k != "AI 최적화")  # AI 최적화 일정을 먼저 보여준다
-if tab_names:
-    st.subheader("② 인력별 하루 일정과 못 맡은 요청")
-    st.caption("막대 한 줄이 인력 한 명의 하루입니다. 막대에 마우스를 올리면 시각과 요청 번호가 보입니다. "
-               "검은 칸은 빈 시간이라 요청을 더 받을 수 있는 여유입니다. 맨 아래에서 못 맡은 요청과 그 이유를 볼 수 있습니다.")
-    _others = [a for a in tab_names if a != "AI 최적화"]
-    _show_others = bool(_others) and st.toggle(
-        "다른 방법의 일정도 보기", value="AI 최적화" not in tab_names, key="dc_show_other_plans",
-        help="효과를 비교할 때만 켜세요. 평소에는 AI 배정안만 보면 됩니다.")
-    if _show_others:
-        for _tab, _a in zip(st.tabs(tab_names), tab_names):
-            with _tab:
-                _render_day(_a)
-    elif "AI 최적화" in results:
-        _render_day("AI 최적화")
-    else:
-        st.info("AI 배정 결과가 없습니다. '다른 방법의 일정도 보기'를 켜면 다른 방법의 일정을 볼 수 있습니다.")
-
-
-# ── 대중교통 인력 이동 실제 확인 (docs/travel_modes_plan.md 3-2의 3번) ───────────
-# 엔진은 대중교통 인력의 이동을 대략값(보정 모형)으로 계산한다. 승인 전에 그 배정안이 실제로 지나는
-# 연결 구간만 ODsay 로 조회해 다시 검증하고, 늦어지는 인력의 일정만 같은 순서로 시각을 다시 맞춘다.
-if transit_share > 0 and results and not field_mode():   # 현장 체험에서는 외부 길찾기 호출을 숨긴다
-    with st.expander("② 대중교통 구간 실제 확인 (승인 전 권장)", expanded=False):
-        st.caption("대중교통 인력의 이동은 대략값으로 계산했습니다. 버튼을 누르면 이 배정안이 실제로 지나는 연결 구간만 "
-                   "ODsay 대중교통 길찾기로 조회해(이미 조회한 구간은 다시 부르지 않음) 규칙을 다시 확인합니다. "
-                   "늦어지는 인력이 있으면 그 사람 일정만 순서는 그대로 두고 시각을 늦춰 맞추고, 시간창에 못 들어가는 요청은 따로 보여 줍니다.")
-        _chk_opts = [a for a in tab_names if results[a]["usable"] and not results[a]["rep"].violations]
-        if not _chk_opts:
-            st.info("확인할 수 있는 배정안이 없습니다.")
-        else:
-            c1, c2 = st.columns([2, 1])
-            _chk_algo = c1.selectbox("확인할 배정안", _chk_opts, key=f"chk_algo_{date}")
-            _ck = f"wchk|{date}|{_chk_algo}|{transit_share}|{results[_chk_algo]['run_id']}"
-            if c2.button("연결 구간 실제 조회", key=f"chk_btn_{date}", type="primary"):
-                import os
-
-                from dotenv import load_dotenv
-
-                from adapters import worker_transit as _wt
-                load_dotenv(ROOT / ".env")
-                try:
-                    from f0.apiclient import PlatformClient
-                    _q, _lr, _wk = _wt.live_tools(ROOT / "data" / "raw", ROOT / "data" / "processed" / "nodes.csv",
-                                                  os.environ.get("OSRM_FOOT_URL") or None, PlatformClient())
-                    _d = results[_chk_algo]
-                    with st.spinner("연결 구간을 조회하고 다시 확인하는 중…"):
-                        st.session_state[_ck] = _wt.confirm_plan(
-                            _d["inst"].as_instance(), _d["assignments"], query=_q, load_raw=_lr, walk_km=_wk,
-                            walk_kmh=float(_wmodel.get("walk_kmh", 4.0)))
-                        st.session_state[_ck]["foot_down"] = _wk.state.get("up") is False
-                except Exception as e:      # 조회 실패를 '확인됨'으로 바꾸지 않는다
-                    st.error(f"실제 확인을 하지 못했습니다: {type(e).__name__}")
-            _res = st.session_state.get(_ck)
-            if _res:
-                first = {a["request_id"]: a for a in _res["first_plan"]}
-                last = {a["request_id"]: a for a in _res["plan"]}
-                r_last = _res["rounds"][-1]
-                if _res["confirmed"]:
-                    st.success(f"모든 연결 구간({r_last['n_legs']}개)을 실제 값으로 확인했고 규칙을 지킵니다. "
-                               f"시각이 바뀐 요청 {len(_res['retimed'])}건, 빠진 요청 {len(_res['dropped'])}건.")
-                elif r_last["n_unchecked"]:
-                    st.warning(f"연결 구간 {r_last['n_unchecked']}개를 조회하지 못했습니다(인증키·호출 한도·경로 없음). "
-                               "확인되지 않은 구간은 대략값 그대로이므로, 담당자가 직접 확인해 주세요.")
-                else:
-                    st.warning("정해진 횟수 안에 모든 구간이 확인된 안을 만들지 못했습니다. 담당자가 직접 확인해 주세요.")
-                ch = []
-                for rid in _res["retimed"]:
-                    if rid in first and rid in last:
-                        ch.append({"요청": rid, "인력": worker_label(last[rid]["worker_id"], worker_names(_store)), "원래 도착": _hhmm(first[rid]["arrive_min"]),
-                                   "실제 값 기준 도착": _hhmm(last[rid]["arrive_min"]), "바뀜": "시각 늦춤"})
-                for rid in _res["dropped"]:
-                    if rid in first:
-                        ch.append({"요청": rid, "인력": worker_label(first[rid]["worker_id"], worker_names(_store)), "원래 도착": _hhmm(first[rid]["arrive_min"]),
-                                   "실제 값 기준 도착": "—", "바뀜": "시간창에 못 들어가 빠짐"})
-                if ch:
-                    st.dataframe(pd.DataFrame(ch), width="stretch", hide_index=True)
-                    if _res["confirmed"]:
-                        st.caption("아래 '담당자 승인'에서 같은 배정안을 고르고 '실제 조회 반영안'을 선택하면 이 시각으로 승인합니다.")
-                    else:
-                        st.caption("모든 구간이 확인되지 않아 이 변경은 승인에 쓰지 않습니다. 담당자가 직접 확인해 주세요.")
-                st.dataframe(pd.DataFrame([{"회차": r["round"], "연결 구간": r["n_legs"], "새로 조회": r["called"],
-                                            "확인": r["n_checked"], "확인 실패": r["n_unchecked"],
-                                            "실제−대략값 평균(분)": r["mean_diff_min"], "최대(분)": r["max_diff_min"],
-                                            "실제 값으로 규칙": "지킴" if r["ok"] else "어긋남",
-                                            "늦어지는 요청": ", ".join(r["late_requests"])} for r in _res["rounds"]]),
-                             width="stretch", hide_index=True)
-                if _res.get("foot_down"):
-                    st.caption("도보 경로 서버(OSRM 도보)가 꺼져 있어 도보 시간은 비교하지 못했습니다. "
-                               "대중교통 조회값만 썼고, 700m 이내라 대중교통 경로가 없는 구간은 '확인 실패'로 남습니다.")
-                st.caption("대중교통 시간은 출발 시각 기준이 없습니다(ODsay). 인력 보행 속도 시속 4km는 가정값입니다.")
-
-
-# ── 담당자 승인 ───────────────────────────────────────────────────────────
-st.divider()
-st.subheader("③ 담당자 승인")
-
-st.caption(
-    "AI는 배정 후보와 이유만 제시합니다. 확정은 담당자가 합니다. "
-    "수락하지 않은 건은 배정이 아닙니다."
-)
-
-if not results:
-    st.info("위에서 방식을 하나 이상 선택하세요.")
-else:
-    import hashlib
-
-    from planner.approval import ACCEPT, PENDING, REJECT, Decision
-
-    algo_opts = list(results.keys())
-    # 평소에는 AI 배정안을 승인한다. 다른 방법을 승인할 일은 드물어 접어 둔다.
-    with st.expander("다른 방법의 배정안을 승인하려면 (보통은 필요 없음)", expanded="AI 최적화" not in algo_opts):
-        approve_algo = st.selectbox("승인할 배정안", algo_opts, key="approve_algo",
-                                    index=algo_opts.index("AI 최적화") if "AI 최적화" in algo_opts else 0)
-    if approve_algo != "AI 최적화":
-        st.warning(f"지금 **{approve_algo}** 배정안을 승인하려고 합니다. AI 배정안이 아닙니다.")
-    d_sel = results[approve_algo]
-    proposal = d_sel["assignments"]
-    run_id = d_sel["run_id"]
-    # 승인 재검증에 쓸 입력. 대중교통 인력은 기본이 대략값(모형)이고, 실제 확인을 마친 안을 고르면 실제 값이 든 입력으로 바꾼다.
-    approve_inst = d_sel["inst"].as_instance()
-    approve_basis = None
-    rq_retimed: set = set()
-    if transit_share > 0 and proposal:
-        from app._approval_rows import requery_choice
-        _rq_raw = st.session_state.get(f"wchk|{date}|{approve_algo}|{transit_share}|{run_id}")
-        _rq = requery_choice(_rq_raw)
-        if _rq is not None:
-            _use = st.radio("승인할 시각", ["실제 조회 반영안", "대략값으로 계산한 안"], horizontal=True,
-                            key=f"rq_use_{run_id}",
-                            help="실제 조회 반영안: 대중교통 연결 구간을 실제로 조회해 늦어지는 일정만 시각을 늦춘 안입니다. "
-                                 "승인할 때도 실제 조회값으로 규칙을 다시 검사합니다.")
-            if _use == "실제 조회 반영안":
-                proposal, approve_inst, approve_basis = _rq["proposal"], _rq["instance"], "transit_actual"
-                rq_retimed = _rq["retimed"]
-                msg = f"실제 조회 반영안입니다. 시각을 늦춘 요청 {len(_rq['retimed'])}건"
-                if _rq["dropped"]:
-                    msg += f", 시간창에 못 들어가 빠진 요청 {len(_rq['dropped'])}건({', '.join(_rq['dropped'])})은 표에 없습니다"
-                st.caption(msg + ".")
-        elif _rq_raw:
-            st.warning("대중교통 구간 실제 확인에서 모든 구간이 확인되지 않았습니다. 아래 표는 대략값 시각입니다.")
-        else:
-            st.info("대중교통으로 이동하는 인력이 있습니다. 아래 표의 시각은 대략값입니다."
-                    + ("" if field_mode() else " 승인 전에 위 '대중교통 구간 실제 확인'을 먼저 해 보세요."))
-
-    # 담당자가 이 배정안을 처음 본 시점의 일정 버전. 그사이 다른 승인이 있으면 오래된 화면으로 보고 막는다(PRD 7장).
-    seen_key = f"seen_version_{date}_{run_id}"
-    current_version = _store.schedule_version(date)
-    seen_version = st.session_state.setdefault(seen_key, current_version)
-    confirmed_ids = {c["request_id"] for c in _store.confirmed(date)}
-
-    if not proposal:
-        st.warning("이 방식은 배정된 요청이 없습니다. 승인할 내용이 없습니다.")
-    elif not d_sel["usable"]:
-        st.error("이 방식은 계산에서 해를 찾지 못해 승인할 수 없습니다. 이전 계획(확정 일정)은 그대로입니다.")
-    elif d_sel["rep"].violations:
-        st.error("이 배정안은 하드 제약 위반이 있어 승인할 수 없습니다. 위반이 없는 배정안을 선택하세요.")
-    else:
-        if seen_version != current_version:
-            st.warning("이 화면을 연 뒤에 일정이 바뀌었습니다(다른 승인·해제). "
-                       "아래 '최신 일정으로 다시 보기'를 누른 뒤 결정해 주세요.")
-            if st.button("최신 일정으로 다시 보기"):
-                st.session_state[seen_key] = current_version
-                st.rerun()
-        # '모두 수락' 은 표의 기본값만 채운다. 실제 확정은 '승인 적용'을 눌러야 한다.
-        fill_key = f"fill_{date}_{approve_algo}"
-        fill = st.session_state.get(fill_key, "보류")
-        st.markdown(
-            "**이렇게 쓰세요**\n"
-            "1. 표의 '**결정**' 칸을 두 번 눌러 **수락 / 거부 / 보류** 중 하나를 고릅니다. "
-            "모두 괜찮으면 '**모두 수락으로 채우기**' 단추를 한 번 누르면 됩니다.\n"
-            "2. 거부한 줄은 '**거부 사유**' 칸을 꼭 적습니다.\n"
-            "3. 다른 인력이나 다른 시각으로 바꾸고 싶으면 그 줄을 '수락'으로 두고 "
-            "'**바꿀 인력**' · '**바꿀 도착**' 칸을 고칩니다. 승인할 때 규칙을 다시 검사합니다.\n"
-            "4. 아래 칸에 담당자 이름을 적고 '**승인 적용**' 단추를 누릅니다. 수락한 건만 확정됩니다.")
-        b1, b2, _ = st.columns([1, 1, 1])
-        if b1.button("모두 수락으로 채우기", help="표의 '결정'을 모두 '수락'으로 바꿉니다. "
-                                              "거부할 건만 골라 바꾼 뒤 '승인 적용'을 누르세요."):
-            st.session_state[fill_key] = "수락"
-            st.rerun()
-        if b2.button("모두 보류로 되돌리기"):
-            st.session_state[fill_key] = "보류"
-            st.rerun()
-        req_by_id = {r["request_id"]: r for r in d_sel["inst"].requests}
-        tmap = d_sel["inst"].travel
-        prev = _store.previous_run(date, approve_algo, run_id)
-        prev_map = {a["request_id"]: a for a in (prev["assignments"] if prev else [])}
-
-        def _basis(req, a):
-            """배정 근거(FR-25): 시간창 안 도착, 병원 예약 도착, 자격."""
-            bits = [f"희망 {_hhmm(req['earliest_start_min'])}~{_hhmm(req['latest_start_min'])} 안 도착 {_hhmm(a['arrive_min'])}"]
-            if req["service_type"] == "hospital_escort":
-                to_h = tmap.get((req["home_node"], req["hospital_node"]))
-                if to_h is not None:
-                    bits.append(f"병원 도착 {_hhmm(a['arrive_min'] + round(to_h))} ≤ 예약 {_hhmm(req['appointment_min'])}"
-                                f"−{req['arrival_buffer_min']}분")
-            bits.append(f"자격 {SERVICE_KO[req['service_type']]}")
-            return " · ".join(bits)
-
-        def _vs_prev(rid, a):
-            if rid in rq_retimed:
-                return "실제 조회로 시각 늦춤"
-            if prev is None:
-                return "처음 계산"
-            b = prev_map.get(rid)
-            if b is None:
-                return "새로 배정"
-            if b["worker_id"] != a["worker_id"]:
-                return f"인력 바뀜({worker_label(b['worker_id'], _wn)}→{worker_label(a['worker_id'], _wn)})"
-            if int(b["arrive_min"]) != int(a["arrive_min"]):
-                return f"시각 바뀜({_hhmm(b['arrive_min'])}→{_hhmm(a['arrive_min'])})"
-            return "같음"
-
-        from app._approval_rows import KEEP_WORKER
-        from app._names import elder_label, elder_names, worker_label, worker_names
-        _ben_names = elder_names(_store)
-        _wn = worker_names(_store)
-
-        def _ben_label(bid):
-            return elder_label(bid, _ben_names)
-
-        rows = []
-        for a in proposal:
-            req = req_by_id[a["request_id"]]
-            done = a["request_id"] in confirmed_ids
-            rows.append({
-                "요청": a["request_id"],
-                "대상자": _ben_label(req["beneficiary_id"]),
-                "인력": worker_label(a["worker_id"], _wn),
-                "도착 시각": _hhmm(a["arrive_min"]),
-                "서비스": "병원동행" if req["service_type"] == "hospital_escort" else "가사지원",
-                "지금 상태": "확정" if done else "확정 대기",
-                "기존 대비": "확정됨(잠금)" if done else _vs_prev(a["request_id"], a),
-                "근거": _basis(req, a),
-                "결정": "보류" if done else fill,
-                "거부 사유": "",
-                "바꿀 인력": KEEP_WORKER,
-                "바꿀 도착": "",
-            })
-        worker_ids = sorted(w["worker_id"] for w in d_sel["inst"].workers)
-
-        edited = st.data_editor(
-            pd.DataFrame(rows),
-            width="stretch",
-            hide_index=True,
-            disabled=["요청", "대상자", "인력", "도착 시각", "서비스", "지금 상태", "기존 대비", "근거"],
-            # 담당자가 가장 많이 만지는 '결정'을 앞쪽에 둔다(근거·수정 칸은 뒤로)
-            column_order=["요청", "대상자", "인력", "도착 시각", "서비스", "지금 상태", "결정", "거부 사유",
-                          "기존 대비", "근거", "바꿀 인력", "바꿀 도착"],
-            column_config={
-                "결정": st.column_config.SelectboxColumn(
-                    "결정", options=["수락", "거부", "보류"], required=True, width="small"),
-                "거부 사유": st.column_config.TextColumn(
-                    "거부 사유", help="거부를 선택했다면 사유를 적어 주세요(필수)"),
-                "바꿀 인력": st.column_config.SelectboxColumn(
-                    "바꿀 인력", options=[KEEP_WORKER] + worker_ids, required=True, help="수락하면서 인력을 바꿀 때만 고릅니다. 승인할 때 다시 검사합니다."),
-                "바꿀 도착": st.column_config.TextColumn(
-                    "바꿀 도착", help="수락하면서 도착 시각을 바꿀 때만 13:10 형식으로 적습니다. 승인할 때 다시 검사합니다."),
-            },
-            key=f"editor_{date}_{approve_algo}_{fill}_{current_version}_{approve_basis or 'model'}",
-        )
-        if prev is not None:
-            st.caption(f"'기존 대비'는 같은 날짜·방식의 바로 앞 계산(`{prev['run_id']}`)과 비교한 것입니다.")
-        st.caption(f"계산 실행 ID `{run_id}` · 일정 버전 {current_version} · "
-                   "'확정됨' 줄은 이미 확정되어 잠겨 있습니다(바꾸려면 아래에서 확정 해제).")
-
-        cols = st.columns([1, 1, 3])
-        apply_clicked = cols[0].button("승인 적용", type="primary")
-        reset_clicked = cols[1].button("확정 초기화", help="실험용: 이 날짜의 확정을 모두 해제합니다. 기록은 남습니다.")
-        approver = actor_input("승인자", where=cols[2], value=st.session_state.get("approver", "담당자"),
-                                      label_visibility="collapsed", placeholder="승인자 이름")
-        st.session_state["approver"] = approver
-
-        if reset_clicked:
-            _store.reset_date(date, actor=approver or "담당자")
-            st.session_state[seen_key] = _store.schedule_version(date)
-            st.session_state.pop(fill_key, None)
-            st.success("이 날짜의 확정을 모두 해제했습니다(기록은 남습니다).")
-            st.rerun()
-
-        if apply_clicked:
-            from app._approval_rows import parse_decisions
-            # 담당자 수정(FR-26): 수락한 줄의 인력·도착을 바꿀 수 있다. 승인 트랜잭션이 검증기로 다시 검사한다.
-            final_proposal, decisions, errors = parse_decisions(edited.to_dict("records"), proposal, confirmed_ids)
-            modified = {a["request_id"]: a for a in final_proposal if a.get("modified")}
-            if errors:
-                for e in errors:
-                    st.error(e)
-            elif not decisions:
-                st.info("결정한 항목이 없습니다. '수락' 또는 '거부'를 선택하세요.")
-            else:
-                # 같은 화면에서 같은 결정을 두 번 눌러도 한 번만 반영되도록(AT-08) 결정 내용으로 키를 만든다.
-                idem = hashlib.sha256(json.dumps(
-                    [date, run_id, approve_basis, seen_version, [(d.request_id, d.action, d.reason) for d in decisions],
-                     sorted((k, v["worker_id"], v["arrive_min"]) for k, v in modified.items())],
-                    ensure_ascii=False).encode()).hexdigest()
-                if modified:
-                    st.caption(f"담당자가 바꾼 {len(modified)}건을 포함해 규칙을 다시 검사합니다.")
-                try:
-                    res = _store.approve(date, approve_inst, final_proposal, decisions,
-                                         expected_version=seen_version, actor=approver or "담당자",
-                                         idempotency_key=idem, run_id=run_id, basis=approve_basis)
-                except Exception as e:
-                    st.error(f"승인 처리 중 오류: {e}")
-                else:
-                    if res.ok:
-                        st.session_state[seen_key] = res.schedule_version
-                        st.success(res.message)
-                    else:
-                        st.error(res.message)
-                    if res.violations:
-                        st.dataframe(pd.DataFrame(res.violations), width="stretch", hide_index=True)
-
-    # 확정 내역(저장소)
-    confirmed = _store.confirmed(date)
-    if confirmed:
-        st.markdown(f"**{date} 확정된 배정 {len(confirmed)}건** (일정 버전 {_store.schedule_version(date)})")
-        cdf = pd.DataFrame(confirmed)[["request_id", "worker_id", "arrive_min", "actor", "run_id"]]
-        cdf["arrive_min"] = cdf["arrive_min"].map(_hhmm)
-        cdf["worker_id"] = cdf["worker_id"].map(lambda w: worker_label(w, worker_names(_store)))
-        cdf = cdf.rename(columns={"request_id": "요청", "worker_id": "인력", "arrive_min": "도착 시각",
-                                  "actor": "승인자", "run_id": "계산 실행 ID"})
-        st.dataframe(cdf, width="stretch", hide_index=True)
-        st.download_button("확정 내역 CSV 내려받기", cdf.to_csv(index=False).encode("utf-8-sig"),
-                           file_name=f"confirmed-{date}.csv", mime="text/csv")
-        with st.expander("확정 해제 (사유 필수)"):
-            rel_id = st.selectbox("해제할 요청", [c["request_id"] for c in confirmed], key=f"rel_{date}")
-            rel_reason = st.text_input("해제 사유", key=f"rel_reason_{date}")
-            if st.button("확정 해제"):
-                if not rel_reason.strip():
-                    st.error("해제 사유를 입력해 주세요.")
-                else:
-                    _store.release(date, rel_id, actor=st.session_state.get("approver") or "담당자",
-                                   reason=rel_reason.strip())
-                    st.session_state[seen_key] = _store.schedule_version(date)
-                    st.rerun()
-    else:
-        st.info("아직 확정된 배정이 없습니다. 위에서 '수락'을 선택하고 승인 적용을 누르세요.")
-    st.caption("승인 기록은 이 앱의 저장소에 남아 새로고침해도 유지됩니다. "
-               "배포 화면은 앱을 다시 켜면 처음 상태로 돌아갑니다(가상 데이터 시연용).")
-
-
-# ── 기간 반복 실행 (FR-20) ───────────────────────────────────────────────
-with st.expander("여러 날 한꺼번에 계산하기 (기간 반복 실행)"):
-    st.caption("고른 날짜마다 그날의 확정 일정 잠금·인력 근무를 그대로 적용해 계산하고, 실행 기록을 남깁니다. "
-               "결과는 '오늘의 현황'에서 날짜별 제안·미배정으로 보입니다. AI 최적화는 하루 약 8초 걸립니다.")
-    p_dates = st.multiselect("날짜(최대 5일)", dates, max_selections=5, key="period_dates")
-    p_algo = st.selectbox("방식", ["AI 최적화", "근거리", "신청순"], key="period_algo")
-    if st.button("기간 계산", disabled=not p_dates):
-        prow = []
-        bar = st.progress(0.0)
-        for i, d_ in enumerate(sorted(p_dates)):
-            try:
-                r_ = _compute(d_, p_algo)
-                req_by = {q["request_id"]: q for q in r_["inst"].requests}
-                prow.append({"날짜": d_, "계산 상태": STATUS_KO.get(r_["meta"]["status"], r_["meta"]["status"]),
-                             "배정(건)": len(r_["assignments"]), "못 맡음(건)": len(r_["unassigned"]),
-                             "제때 돌봄받은 어르신(명)": len({req_by[x["request_id"]]["beneficiary_id"]
-                                                         for x in r_["assignments"]}),
-                             "규칙 위반(건)": len(r_["rep"].violations),
-                             "배정안으로 사용": "가능" if r_["usable"] and not r_["rep"].violations else "불가",
-                             "실행 ID": r_["run_id"]})
-            except Exception as e:      # 한 날짜가 실패해도 나머지는 계산하고, 실패를 숨기지 않는다
-                prow.append({"날짜": d_, "계산 상태": f"오류: {e}"})
-            bar.progress((i + 1) / len(p_dates))
-        st.dataframe(pd.DataFrame(prow), hide_index=True, width="stretch")
-
-
-# ── 병원동행 대중교통 참고 시간(FR-49, AT-06·21·26) ─────────────────────────
-@st.cache_data(show_spinner=False)
-def _transit_rows(stamp: str) -> list[dict]:
-    from adapters import transit
-    from planner.data import load_travel
-    t = transit.load_cache(ROOT / "data" / "raw")
-    if t is None or t.empty:
-        return []
-    travel = load_travel(ROOT / "data" / "processed", set(t["from_id"]) | set(t["to_id"]), escort="car")
-    rows = []
-    for r in t.to_dict("records"):
-        r = {k: (None if isinstance(v, float) and pd.isna(v) else v) for k, v in r.items()}
-        car = travel.get((r["from_id"], r["to_id"]))
-        m, why = transit.display_minutes(r, car)
-        rows.append({"요청": r.get("request_id"), "병원까지 자동차(분)": round(car) if car else None,
-                     "대중교통(분)": round(r["duration_seconds"] / 60) if r.get("duration_seconds") else None,
-                     "화면에 쓸 시간(분)": round(m) if m else None, "설명": why,
-                     "조회 시각": str(r.get("fetched_at", ""))[:16].replace("T", " ")})
-    return rows
-
-
-with st.expander("병원동행: 대중교통으로 가면? (참고, ODsay 표본)"):
-    _tf = ROOT / "data" / "raw" / "transit_sample.csv"
-    _tr = _transit_rows(_data_stamp() + (str(_tf.stat().st_mtime) if _tf.exists() else ""))
-    if not _tr:
-        st.info("저장된 대중교통 조회가 없습니다. `python -m adapters.fetch transit` 로 표본을 받으면 여기에 보입니다.")
-    else:
-        st.dataframe(pd.DataFrame(_tr), width="stretch", hide_index=True)
-        st.caption("처음 받은 대중교통 표본(5건)입니다. 지금 배정 계산은 병원동행 집↔병원을 전체 구간 대중교통 조회값"
-                   "(escort_travel.csv)으로 계산하며, 이 표의 숫자는 배정에 직접 쓰지 않습니다. ODsay는 출발 시각을 받지 않아 "
-                   "'시간 기준 미지정'이고, 미래 서비스일의 확정 시간이 아닙니다. 대중교통 조회가 실패하면(가까워서 경로 없음 등) "
-                   "0분으로 두지 않고 자동차 시간으로 대체해 그렇게 적습니다.")
+with st.container(border=True, key="dm_tab_body"):
+    {"매칭 결과": _tab_results, "매칭하기": _tab_match, "승인하기": _tab_approve,
+     "매칭 불가 처리": _tab_unassigned}[tab]()

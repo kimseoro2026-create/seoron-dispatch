@@ -468,7 +468,7 @@ with st.container(border=True):
     with t_sched:
         conf_dates = [d for d in store.confirmed_dates() if any(c["worker_id"] == wid for c in store.confirmed(d))]
         if not conf_dates:
-            st.info("아직 확정된 일정이 없어요. '배정·승인'에서 승인하면 여기에 보여요.")
+            st.info("아직 확정된 일정이 없어요. '매칭|돌봄·배정'에서 승인하면 여기에 보여요.")
         else:
             from planner.baseline import _occupancy
             from planner.breaks import label as break_label

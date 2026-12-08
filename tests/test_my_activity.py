@@ -3,6 +3,8 @@ from pathlib import Path
 
 import pytest
 
+from tests._day_helpers import approve_all
+
 ROOT = Path(__file__).resolve().parent.parent
 pytestmark = pytest.mark.skipif(not (ROOT / "data" / "processed" / "requests.csv").exists(),
                                 reason="생성 데이터 없음")
@@ -21,10 +23,9 @@ def test_login_name_is_recorded_and_listed(_temp_store):
     day = AppTest.from_file(str(ROOT / "app" / "day_compare.py"), default_timeout=180)
     day.session_state["auth_name"] = ME          # 로그인한 상태
     day.run()
-    day.sidebar.selectbox[0].set_value(DATE).run()
+    day.selectbox(key="dc_date").set_value(DATE).run()
     assert not any(t.label == "승인자" for t in day.text_input)     # 로그인하면 이름 칸이 없다
-    _btn(day, "모두 수락으로 채우기").click().run()
-    _btn(day, "승인 적용").click().run()
+    approve_all(day)
     assert not day.exception, [e.message for e in day.exception]
 
     s = Store(_temp_store)
@@ -51,5 +52,7 @@ def test_without_login_name_box_stays(_temp_store):
 
     day = AppTest.from_file(str(ROOT / "app" / "day_compare.py"), default_timeout=180)
     day.run()
-    day.sidebar.selectbox[0].set_value(DATE).run()
+    day.selectbox(key="dc_date").set_value(DATE).run()
+    day.session_state["dm_tab"] = "승인하기"          # 승인자 칸은 '승인하기' 탭에 있다
+    day.run()
     assert any(t.placeholder == "승인자 이름" for t in day.text_input)
