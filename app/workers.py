@@ -22,7 +22,7 @@ import streamlit as st
 
 from app import _contracts as ct
 from app._names import label as name_label
-from app._ui import kpi_cards
+from app._ui import kpi_cards, no_strike
 from intake.import_csv import file_hash
 from intake.import_shifts import convert_shift_rows, parse_shifts_csv
 from planner import work_rules as wr
@@ -34,7 +34,7 @@ SAMPLE = ROOT / "fixtures" / "import" / "sample_shifts.csv"
 SKILL_KO = {"hospital_escort": "병원동행", "household_support": "가사지원"}
 TRANSPORT = ["대중교통", "자동차", "도보"]
 OFF = "쉼"
-DAY_CHOICES = ["휴무", "오전", "오후", "종일", "직접 입력"]
+DAY_CHOICES = ["휴무", *wr.SLOT_ORDER, "직접 입력"]
 SHORT = {"병원동행": "동행", "가사지원": "가사"}
 DAYS = range(5)                     # 월~금
 EXPIRY_SOON_DAYS = 30
@@ -211,12 +211,13 @@ if h3.button("근무표 가져오기", icon=":material/upload_file:", width="str
 if st.session_state.get("import_open"):      # 창 안에서 고른 값으로 다시 그려도 창이 열린 채 남게
     _import_dialog()
 with h4.popover("근무 규정", icon=":material/info:", width="stretch"):
-    st.markdown("\n".join([
+    st.markdown(no_strike("\n".join([
         *(f"- {wr.slot_label(k)}" for k in wr.SLOT_ORDER),
-        f"- {wr.break_after_minutes() // 60}시간 이상 근무하면 휴게 {wr.rule_break_minutes()}분 (12\\~14시 중 자동)",
-        f"- 주 근무는 휴게 포함 {week_max // 60}시간 이하",
+        f"- 휴게: {wr.break_after_minutes() // 60}시간 이상 {wr.rule_break_minutes()}분, "
+        f"{wr.long_break_after_minutes() // 60}시간 이상 {wr.long_break_minutes()}분 (12~14시 중 자동)",
+        f"- 주 근무는 휴게 제외 {week_max // 60}시간 이하",
         "- 이동시간은 모두 대중교통 기준으로 계산",
-    ]))
+    ])))
 
 # ── 요약 숫자 ────────────────────────────────────────────────────────────
 active_ids = [w for w, p in prof.items() if p.get("active", True)]
@@ -268,7 +269,7 @@ for wid, p in prof.items():
 
 # ── 인력 표 ──────────────────────────────────────────────────────────────
 CELL = {"오전": "background-color:#d9f2e8;color:#085041", "오후": "background-color:#dbe9f8;color:#0c447c",
-        "종일": "background-color:#0f6e56;color:#ffffff"}
+        "종일": "background-color:#0f6e56;color:#ffffff", "단축종일": "background-color:#5dcaa5;color:#06382c"}
 STATUS = {"중지": "color:#8a919e", "주 한도 넘음": "color:#a32d2d;font-weight:600",
           "자격 만료 임박": "color:#a35a00;font-weight:600", "계약 임박": "color:#a35a00;font-weight:600",
           "계약 만료": "color:#8a919e;font-weight:600", "활동": "color:#0f6e56"}
