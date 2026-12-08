@@ -38,8 +38,10 @@ def test_screen_choose_hospital_then_confirm_records_ops(_temp_store):
     radio = at.sidebar.radio[0]
     rules = next(i for i, o in enumerate(radio.options) if "규칙" in o)
     radio.set_value(radio.options[rules] if isinstance(radio.value, str) else rules).run()
-    box = at.selectbox[0]
-    box.set_value(next(o for o in box.options if o.startswith("E15"))).run()
+    at.text_area[0].input(next(c for c in json.loads((ROOT / "fixtures/request_cards/cases.json")
+                                                       .read_text(encoding="utf-8"))["cases"]
+                               if c["case_id"] == "E15")["text"]).run()
+    next(b for b in at.button if b.label == "AI로 정리하기").click().run()
     hosp = next(s for s in at.selectbox if s.label.startswith("같은 이름의 병원이"))
     next(t for t in at.text_input if t.label == "처리자").input("테스트").run()
     next(b for b in at.button if b.label == "처리 적용").click().run()          # 고르기 전 → 막힘

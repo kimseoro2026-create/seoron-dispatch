@@ -12,6 +12,14 @@ pytestmark = pytest.mark.skipif(not (ROOT / "data" / "processed" / "requests.csv
                                 reason="생성 데이터 없음")
 
 
+def _paste_case(at, case_id):
+    """예시 메모 글을 붙여넣고 'AI로 정리하기'를 누른다."""
+    case = next(c for c in json.loads((ROOT / "fixtures/request_cards/cases.json").read_text(encoding="utf-8"))["cases"]
+                if c["case_id"] == case_id)
+    at.text_area[0].input(case["text"]).run()
+    next(b for b in at.button if b.label == "AI로 정리하기").click().run()
+
+
 def test_confirm_card_puts_request_in_store(_temp_store):
     from streamlit.testing.v1 import AppTest
 
@@ -20,7 +28,7 @@ def test_confirm_card_puts_request_in_store(_temp_store):
     radio = at.sidebar.radio[0]
     rules = next(i for i, o in enumerate(radio.options) if "규칙" in o)
     radio.set_value(radio.options[rules] if isinstance(radio.value, str) else rules).run()
-    at.selectbox[0].set_value(0).run()                       # 첫 예시 메모(E01 · 표준 메모)
+    _paste_case(at, "E01")                                   # 예시 메모(E01 · 표준 메모)를 붙여넣기
     next(t for t in at.text_input if t.label == "처리자").input("테스트 담당자").run()
     next(b for b in at.button if b.label == "처리 적용").click().run()
     assert not at.exception, [e.message for e in at.exception]
@@ -40,7 +48,7 @@ def test_confirm_card_puts_request_in_store(_temp_store):
     radio = at2.sidebar.radio[0]
     rules = next(i for i, o in enumerate(radio.options) if "규칙" in o)
     radio.set_value(radio.options[rules] if isinstance(radio.value, str) else rules).run()
-    at2.selectbox[0].set_value(0).run()
+    _paste_case(at2, "E01")
     assert any("확인 완료" in m.value for m in at2.success)
 
 

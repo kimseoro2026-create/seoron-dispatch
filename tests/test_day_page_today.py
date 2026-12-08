@@ -29,12 +29,12 @@ def test_entered_request_shows_in_box_with_result(monkeypatch, _temp_store):
     import pandas as pd
     ben_id = str(pd.read_csv(DATA / "beneficiaries.csv", dtype={"beneficiary_id": str})["beneficiary_id"].iloc[0])
     form.selectbox[0].set_value(ben_id).run()   # 2026-12-08 어르신 80명으로 줄여 ID가 띄엄띄엄이다
-    form.radio[0].set_value("가사지원").run()
+    next(r for r in form.radio if r.label == "서비스").set_value("가사지원").run()
     form.date_input[0].set_value(dt.date(2026, 12, 11)).run()
-    form.time_input[0].set_value(dt.time(10, 0)).run()
-    form.number_input[0].set_value(120).run()
+    next(x for x in form.selectbox if x.label == "시작하면 좋은 시각").set_value("10:00").run()
+    next(x for x in form.selectbox if x.label == "필요한 시간").set_value("2시간").run()
     next(t for t in form.text_input if t.label == "넣는 사람").input("테스트").run()
-    next(b for b in form.button if b.label == "확인했어요 → 배정에 넣기").click().run()
+    next(b for b in form.button if b.label == "이대로 접수하기").click().run()
     assert form.session_state["goto_date"] == "2026-12-11"
 
     day = _day_page()

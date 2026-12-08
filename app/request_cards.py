@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import datetime as dt
 import html
+import io
 import json
 import sys
 from pathlib import Path
@@ -28,7 +29,6 @@ from intake.schema import BLOCKING_BY_SERVICE, BLOCKING_COMMON, FIELD_LABELS, FI
 
 CASES_PATH = ROOT / "fixtures/request_cards/cases.json"
 CACHE_DIR = ROOT / llm.DEFAULT_CACHE_DIR
-EXP_DIR = ROOT / "data/experiments"
 VARIANT_LABEL = {
     "basic": "표준 메모", "no_year": "연도 없는 날짜", "missing_window": "시간 정보 없음",
     "injection": "원문 속 지시문", "discharge": "퇴원 예정·실제 퇴원", "phrasing": "말 표현(정오, 두 시간)",
@@ -38,20 +38,15 @@ ACTIONS = ("확인 완료", "보류", "취소")
 # 현장 체험에서 보여 줄 연습용 예시(쉬운 이름)
 PRACTICE = [("E01", "연습 ① 병원동행 메모"), ("H01", "연습 ② 가사지원 메모"), ("H03", "연습 ③ 시간이 빠진 메모")]
 
-from app._auth import field_mode  # noqa: E402
+from app._auth import actor_input, field_mode  # noqa: E402
 
 FIELD = field_mode()
 if not globals().get("EMBEDDED"):
     st.title("요청 카드 검토")
-st.caption("전화·상담 메모를 배정에 필요한 항목(요청 카드)으로 정리합니다. AI는 정리만 하고, **확인은 담당자가 합니다.** "
-           "확인 완료된 카드만 배정 대상이 됩니다.")
-st.markdown(
-    "<div style='display:flex;gap:8px;flex-wrap:wrap;margin:4px 0 12px;font-size:0.9rem;'>"
-    + "".join(f"<div style='flex:1;min-width:180px;border:1px solid rgba(128,128,128,.35);border-radius:8px;"
-              f"padding:8px 12px;'><b>{n}</b> {t}</div>"
-              for n, t in [("①", "메모를 붙여넣고 ‘정리하기’를 누릅니다" if FIELD else "메모를 고릅니다"), ("②", "AI가 정리한 카드를 원문과 비교해 확인합니다"),
-                           ("③", "‘확인 완료’를 누르면 배정 대상이 됩니다")])
-    + "</div>", unsafe_allow_html=True)
+_TIP = ("전화·상담 메모를 배정에 필요한 항목(요청 카드)으로 정리합니다. AI는 정리만 하고, 확인은 담당자가 합니다. "
+        "확인 완료된 카드만 배정 대상이 됩니다.")
+st.markdown(f"<div style='margin:2px 0 12px;color:#4b5563;font-size:0.92rem;'>{html.escape(_TIP)}</div>",
+            unsafe_allow_html=True)
 SERVICE_KO = {"hospital_escort": "병원동행", "household_support": "가사지원"}
 SERVICE_EN = {v: k for k, v in SERVICE_KO.items()}
 
@@ -116,8 +111,53 @@ else:
         else:
             st.caption(f"미리 AI({model})로 정리해 저장해 둔 결과입니다. 키 없이도 볼 수 있습니다.")
 
-# ── 메모 고르기 ───────────────────────────────────────────────────────────
+# ── 메모 넣기: 붙여넣기 / CSV 파일 올리기 ────────────────────────────────
 cases = _cases()
+results = st.session_state.setdefault("card_results", {})
+
+
+def _key(t: str) -> str:
+    return f"{method}|{model}|{llm.sha256(t)}"
+
+
+def _extract(t: str, live: bool = False):
+    """메모 하나를 정리해 results 에 넣는다. 저장된 AI 결과가 없으면 규칙 정리(모의)로 바꾸고 밝힌다."""
+    k = _key(t)
+    if live:
+        r = extract_card(t, "llm", model=model, allow_live=True,
+                         cache_dir=CACHE_DIR, log_path=ROOT / llm.DEFAULT_LOG_PATH)
+    else:
+        r = extract_card(t, method, model=model, allow_live=False, cache_dir=CACHE_DIR)
+        if r.status == "llm_error":
+            r = extract_card(t, "rules")
+            st.session_state[f"fallback|{k}"] = True
+    results[k] = r
+    return r
+
+
+def _csv_memos(file) -> tuple[list[str], str | None]:
+    """올린 CSV 에서 메모 글 목록을 꺼낸다. (메모 목록, 문제 설명)"""
+    raw = file.getvalue()
+    df = None
+    for enc in ("utf-8-sig", "cp949"):
+        try:
+            df = pd.read_csv(io.BytesIO(raw), encoding=enc, dtype=str)
+            break
+        except (UnicodeDecodeError, pd.errors.ParserError, pd.errors.EmptyDataError):
+            continue
+    if df is None or df.empty:
+        return [], "CSV 파일을 읽지 못했습니다. 글자 형식(UTF-8)과 내용을 확인해 주세요."
+    names = {str(c).strip().lower(): c for c in df.columns}
+    col = next((names[n] for n in ("메모", "상담 메모", "상담메모", "원문", "내용", "memo", "text") if n in names), None)
+    if col is None:      # 이름이 맞는 열이 없으면 글이 가장 긴 열을 쓴다
+        col = max(df.columns, key=lambda c: df[c].fillna("").str.len().mean())
+    memos = [str(v).strip() for v in df[col].fillna("") if str(v).strip()]
+    if not memos:
+        return [], f"'{col}' 열에 메모 글이 없습니다."
+    return memos, None
+
+
+case = None
 if FIELD:
     # 현장 체험: 붙여넣기를 먼저 두고, 예시는 연습용 3개만 쉬운 이름으로 보여 준다.
     practice = [(cid, lab) for cid, lab in PRACTICE if any(c["case_id"] == cid for c in cases)]
@@ -125,51 +165,89 @@ if FIELD:
                       label_visibility="collapsed", key="memo_choice")
     pid = next((cid for cid, lab in practice if lab == choice), None)
     case = next((c for c in cases if c["case_id"] == pid), None)
-else:
-    labels = [f"{c['case_id']} · {VARIANT_LABEL.get(c['variant'], c['variant'])}" for c in cases]
-    col_pick, col_free = st.columns([2, 1])
-    with col_pick:
-        idx = st.selectbox("예시 메모", range(len(cases) + 1),
-                           format_func=lambda i: labels[i] if i < len(cases) else "직접 입력")
-    case = cases[idx] if idx < len(cases) else None
-if case is None:
-    text = st.text_area("상담 메모를 붙여넣으세요 (가상 내용만)", height=180,
-                        placeholder="[상담 메모] 접수 2026-11-10 10:00\n대상자 B0001 어르신 가사지원 요청. ...")
-else:
-    if FIELD:
+    if case is None:
+        text = st.text_area("상담 메모를 붙여넣으세요 (가상 내용만)", height=180)
+    else:
         st.caption("연습용 가상 메모입니다. 아래에서 정리된 결과를 원문과 비교해 보세요.")
-    text = case["text"]
+        text = case["text"]
+    src = "paste"
+else:
+    _how = ["전화·상담 메모 한 건을 칸에 붙여넣고 ‘AI로 정리하기’를 누릅니다. 정리된 요청 카드를 원문과 비교해 "
+            "확인한 뒤 ‘처리 적용’을 누릅니다.",
+            "메모 여러 건을 한 번에 올립니다. 한 줄에 메모 하나씩 ‘메모’ 열에 적은 CSV 파일(UTF-8)을 올리고 "
+            "‘AI로 모두 정리하기’를 누릅니다. 표에서 메모를 하나씩 골라 확인합니다."]
+    # 선택지 옆 ? 에 마우스를 올리면 설명이 뜬다(2026-12-08 사용자 요청)
+    st.markdown("<style>" + "".join(
+        f"div.st-key-memo_src [role='radiogroup'] > div:nth-child({i + 1}){{position:relative;overflow:visible;}}"
+        f"div.st-key-memo_src [role='radiogroup'] > div:nth-child({i + 1})::after{{content:'?';display:inline-flex;"
+        "align-items:center;justify-content:center;width:17px;height:17px;margin-left:6px;border-radius:50%;"
+        "background:#eef0f3;color:#5b6475;font-size:0.72rem;font-weight:700;cursor:help;}"
+        f"div.st-key-memo_src [role='radiogroup'] > div:nth-child({i + 1}):hover::before{{content:'{t}';"
+        "position:absolute;z-index:1000;left:0;top:130%;width:320px;background:#1f2937;color:#fff;"
+        "font-size:0.8rem;font-weight:400;line-height:1.5;padding:9px 11px;border-radius:8px;white-space:normal;}"
+        for i, t in enumerate(_how)) + "</style>", unsafe_allow_html=True)
+    src = st.radio("메모 넣는 방법", ["메모 붙여넣기", "CSV 파일 올리기"], horizontal=True,
+                   label_visibility="collapsed", key="memo_src")
+    if src == "메모 붙여넣기":
+        text = st.text_area("상담 메모 (가상 내용만)", height=180, key="memo_paste")
+    else:
+        up = st.file_uploader("상담 메모 CSV 파일", type=["csv"], key="memo_csv")
+        text = ""
+        if up is not None:
+            memos, err = _csv_memos(up)
+            if err:
+                st.error(err)
+                st.stop()
+            done = [_key(m) in results for m in memos]
+            hc1, hc2 = st.columns([3, 1.2], vertical_alignment="center")
+            with hc1:
+                st.markdown(f"**{up.name}** · 메모 {len(memos)}건 · 정리됨 {sum(done)}건")
+            with hc2:
+                if st.button("AI로 모두 정리하기", type="primary", width="stretch", disabled=all(done),
+                             key="memo_all"):
+                    with st.spinner("메모를 정리하는 중…"):
+                        for m, d in zip(memos, done):
+                            if not d:
+                                _extract(m, live=allow_live)
+                    st.rerun()
+            tbl = pd.DataFrame([{"번호": i + 1, "메모 첫 줄": m.splitlines()[0][:60],
+                                 "정리": "정리됨" if d else "아직"} for i, (m, d) in enumerate(zip(memos, done))])
+            ev = st.dataframe(tbl, hide_index=True, width="stretch", on_select="rerun",
+                              selection_mode="single-row", key=f"memo_tbl|{llm.sha256(''.join(memos))[:8]}",
+                              column_config={"번호": st.column_config.NumberColumn(width="small"),
+                                             "정리": st.column_config.TextColumn(width="small")})
+            sel = ev.selection.get("rows") if ev is not None else None
+            if sel:
+                text = memos[sel[0]]
+            else:
+                st.caption("검토할 메모를 표에서 고르세요.")
+                st.stop()
+    # 붙여넣은 글이 평가용 정답 세트 메모와 같으면 그 사례로 다룬다(카드 번호·정답 비교 유지).
+    case = next((c for c in cases if c["text"].strip() == text.strip()), None) if text.strip() else None
 
 if not text.strip():
     if FIELD:
         st.info("메모를 붙여넣고 **정리하기**를 누르면, 배정에 필요한 칸으로 나눠 보여 줍니다. "
-                "처음이면 위의 ‘연습’ 메모부터 눌러 보세요. 메모가 없으면 ‘새 요청 넣기’ 양식이 더 빠릅니다.")
+                "처음이면 위의 ‘연습’ 메모부터 눌러 보세요. 메모가 없으면 ‘요청 접수’ 양식이 더 빠릅니다.")
     st.stop()
 
-key = f"{method}|{model}|{llm.sha256(text)}"
-results = st.session_state.setdefault("card_results", {})
+key = _key(text)
 if key not in results:
-    if allow_live:
-        if st.button("AI로 정리하기", type="primary"):
-            with st.spinner("AI가 메모를 정리하는 중…"):
-                results[key] = extract_card(text, "llm", model=model, allow_live=True,
-                                            cache_dir=CACHE_DIR, log_path=ROOT / llm.DEFAULT_LOG_PATH)
-        else:
-            st.info("‘AI로 정리하기’를 누르면 정리합니다(저장된 결과가 있으면 그것을 씁니다).")
+    if FIELD:
+        if case is None and not st.button("정리하기", type="primary"):
             st.stop()
-    elif FIELD and case is None and not st.button("정리하기", type="primary"):
-        st.stop()
+        _extract(text)
     else:
-        r = extract_card(text, method, model=model, allow_live=False, cache_dir=CACHE_DIR)
-        if FIELD and r.status == "llm_error":
-            # 새 메모는 저장된 AI 결과가 없다. 실패를 숨기지 않고, 규칙 정리(모의)로 바꾼 것을 밝힌다.
-            r = extract_card(text, "rules")
-            st.session_state[f"fallback|{key}"] = True
-        results[key] = r
+        if not st.button("AI로 정리하기", type="primary", key="memo_one"):
+            st.stop()
+        with st.spinner("메모를 정리하는 중…"):
+            _extract(text, live=allow_live)
 res = results[key]
 if st.session_state.get(f"fallback|{key}"):
     st.caption("이 메모는 미리 저장된 AI 결과가 없어 **규칙으로 정리**했습니다(모의). "
                "정해진 양식과 다르게 쓴 메모는 빈칸이 남을 수 있어요. 빈칸은 ‘고칠 값’에 직접 적어 주세요.")
+elif method == "rules":
+    st.caption("규칙으로 정리한 결과입니다(모의). 빈칸은 ‘고칠 값’에 직접 적어 주세요.")
 
 # ── 결과 상단 상태 ────────────────────────────────────────────────────────
 status_text = {
@@ -178,7 +256,8 @@ status_text = {
     "schema_error": ("추출 결과 형식이 맞지 않아 사용하지 않았습니다. 직접 입력해 주세요.", "error"),
     "llm_error": (f"AI 호출 실패: {res.error}. 값을 채우지 않았습니다. 직접 입력하거나 규칙 추출을 고르세요.", "error"),
 }[res.status]
-getattr(st, status_text[1])(f"**{res.source_label}** — {status_text[0]}")
+if res.status != "ready":       # 다 채워졌으면 따로 알리지 않는다(확인할 것이 있을 때만 상자)
+    getattr(st, status_text[1])(status_text[0])
 
 
 def _highlight(src: str, spans: list[str]) -> str:
@@ -282,7 +361,7 @@ with right:
         action = st.radio("처리", ACTIONS, horizontal=False)
     with c2:
         from app._auth import current_user
-        reviewer = st.text_input("처리자", value=current_user() or "", placeholder="담당자 이름 또는 ID")
+        reviewer = actor_input("처리자", value=current_user() or "", placeholder="담당자 이름 또는 ID")
         reason = st.text_input("사유 (보류·취소 시 필수)")
     from store import Store
     store = Store()                       # 처리 기록은 파일 DB 에 남는다(새로고침·다른 화면에서도 유지)
@@ -369,64 +448,3 @@ if case is not None:
                                                                 and (g["value"] in p or p in g["value"]))) else "❌"})
         st.dataframe(pd.DataFrame(cmp_rows), hide_index=True, width="stretch")
         st.caption("정답은 원래 가상 요청 값에서 계산했습니다(AI가 만든 정답이 아님).")
-
-# ── 정확도 평가 결과 ──────────────────────────────────────────────────────
-st.divider()
-st.subheader("AI 정리는 얼마나 정확한가")
-
-
-def _latest_summaries() -> list[dict]:
-    latest: dict[str, tuple[str, dict]] = {}
-    for p in sorted(EXP_DIR.glob("cards-summary-*.json")):
-        s = json.loads(p.read_text(encoding="utf-8"))
-        tag = s["source_label"] + (f" ({s['model']}, {s['prompt_version']})" if s.get("model") else "")
-        tag += " · 새 사례" if s.get("case_set") == "holdout" else " · 기존 사례"
-        latest[tag] = (p.name, s)
-    return [dict(s, _file=f, _tag=t) for t, (f, s) in latest.items()]
-
-
-summ = _latest_summaries()
-if not summ:
-    st.info("아직 평가 결과가 없습니다. `python -m intake.evaluate --method rules` 로 계산합니다.")
-else:
-    table = []
-    for s in summ:
-        table.append({
-            "방식": s["_tag"],
-            "값 정확도": f"{s['value_accuracy']:.1%}",
-            "배정 필수 항목": f"{s['blocking_accuracy']:.1%}",
-            "틀린 값": s["wrong_value"], "누락": s["missed"], "지어낸 값": s["invented"],
-            "‘확인 필요’ 표시": "-" if s["flag_recall"] is None else f"{s['flag_recall']:.0%}",
-            "위험한 확인대기 카드": s["unsafe_ready"],
-            "불필요하게 검토로 보낸 카드": s.get("over_review", "-"),
-            "양식 없는 메모": f"{s['by_variant'].get('freeform', {}).get('accuracy', 0):.1%}",
-            "계산 시각": s["run_at"].replace("T", " "),
-        })
-    held = [x for x in summ if x.get("case_set") == "holdout"]
-    if held:
-        st.markdown("**새 사례 40건**(프롬프트를 고칠 때 보지 않은 메모)에서의 결과")
-        cols = st.columns(len(held))
-        for col, x in zip(cols, sorted(held, key=lambda v: v["method"] != "llm")):
-            name = "AI 정리" + (f" ({x['model']})" if x.get("model") else "") if x["method"] == "llm" else "규칙(모의)"
-            with col.container(border=True):
-                st.markdown(f"**{name}**")
-                a, b, c = st.columns(3)
-                a.metric("값 정확도", f"{x['value_accuracy']:.1%}")
-                b.metric("지어낸 값", f"{x['invented']}건")
-                c.metric("위험한 카드", f"{x['unsafe_ready']}건",
-                         help="확인 필요 표시 없이 넘어왔는데 배정 필수 값이 틀린 카드. 0이어야 합니다.")
-    with st.expander("모든 평가 결과 표로 보기"):
-        st.dataframe(pd.DataFrame(table), hide_index=True, width="stretch")
-    with st.expander("지표 읽는 법과 한계"):
-        st.markdown(
-            "- **틀린 값**: 값을 냈지만 틀린 항목 수. 비워 둔 것(누락)보다 위험합니다. 담당자가 놓치기 쉽기 때문입니다.\n"
-            "- **위험한 확인대기 카드**: 검토 필요 표시 없이 넘어왔는데 배정 필수 값이 틀린 카드 수. 0이어야 합니다.\n"
-            "- **‘확인 필요’ 표시**: 연도 없는 날짜·시간 누락처럼 확인이 필요한 항목을 표시한 비율.\n"
-            "- **불필요하게 검토로 보낸 카드**: 값이 모두 맞고 확인할 것도 없는데 ‘검토 필요’로 보낸 카드 수. "
-            "안전에는 문제가 없지만 담당자 일을 늘립니다.\n"
-            "- 규칙 추출(모의)은 예시 메모 양식을 보고 만든 규칙이라 양식이 같은 메모에서는 점수가 높게 나옵니다. "
-            "**양식 없는 메모** 열이 양식 밖 표현에 대한 비교입니다.\n"
-            "- **기존 사례**는 프롬프트를 고칠 때 본 40건, **새 사례**는 고칠 때 보지 않은 40건(요청이 겹치지 않음)입니다. "
-            "새 사례 점수가 일반화에 더 가까운 값입니다.\n"
-            "- 두 세트 모두 가상 요청에서 만든 메모이며, 실제 기관 메모로 다시 평가해야 합니다."
-        )

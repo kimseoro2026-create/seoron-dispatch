@@ -29,6 +29,8 @@ STATUS_KO = {"draft": "검토 전", "needs_review": "보류(검토 필요)", "re
 NONE = "(연결 안 함)"
 
 store = Store()
+from app._auth import actor_input  # noqa: E402
+from app._names import elder_label, elder_names  # noqa: E402
 
 if not globals().get("EMBEDDED"):
     st.title("자료 불러오기")
@@ -120,7 +122,7 @@ st.caption("오류 행은 가져오지 않습니다. 파일을 고친 뒤 다시
 
 # ── ③ 가져오기 ───────────────────────────────────────────────────────────
 a1, a2 = st.columns([1, 2])
-actor = a2.text_input("처리자", placeholder="담당자 이름 또는 ID", key="import_actor")
+actor = actor_input("처리자", where=a2, placeholder="담당자 이름 또는 ID", key="import_actor")
 if a1.button("가져오기 (검토 전 요청으로 저장)", type="primary", disabled=n_ok == 0):
     if not actor.strip():
         st.error("처리자를 입력해 주세요.")
@@ -164,7 +166,7 @@ else:
 
     wdf = pd.DataFrame([{
         "선택": False, "요청": r["request_id"], "상태": STATUS_KO[r["status"]],
-        "대상자": r["payload"]["beneficiary_id"], "서비스": SERVICE_KO[r["payload"]["service_type"]],
+        "대상자": elder_label(r["payload"]["beneficiary_id"], elder_names(store)), "서비스": SERVICE_KO[r["payload"]["service_type"]],
         "서비스일": r["service_date"],
         "시작 가능~늦어도": f"{_hhmm(r['payload']['earliest_start_min'])}~{_hhmm(r['payload']['latest_start_min'])}",
         "예약": _hhmm(r["payload"].get("appointment_min")),
@@ -179,7 +181,7 @@ else:
                           key=f"waiting_{len(waiting)}_{st.session_state.get('select_all_waiting', False)}")
     r1, r2, r3 = st.columns([1, 1, 2])
     action = r1.radio("처리", ["확인 완료", "보류", "취소"], key="waiting_action")
-    reviewer = r2.text_input("처리자", key="waiting_reviewer", placeholder="담당자 이름")
+    reviewer = actor_input("처리자", where=r2, key="waiting_reviewer", placeholder="담당자 이름")
     reason = r3.text_input("사유 (보류·취소 시 필수)", key="waiting_reason")
     if st.button("선택한 요청 처리", type="primary"):
         ids = list(w_ed.loc[w_ed["선택"], "요청"])
