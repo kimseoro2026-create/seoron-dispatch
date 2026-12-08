@@ -36,6 +36,8 @@ PREFIX_DESC = {"30day": "기본 30일 비교", "full": "기본 비교", "cancel3
 SCENARIO_COLS = ("scenario", "escort_window", "add", "retrain", "breaks", "household_extra")
 
 store = Store()
+from app._auth import actor_input  # noqa: E402
+from app._names import elder_label  # noqa: E402
 
 st.title("효과 검증 실험실")
 st.caption("같은 요청·같은 인력에서 배정 방식만 바꿨을 때의 차이를 여러 날·여러 시드로 확인합니다. "
@@ -145,7 +147,7 @@ with tab2:
     too_big = est > 300
     if too_big:
         st.warning("화면에서 돌리기엔 깁니다(5분 넘음). 날짜·시드를 줄이거나 명령줄 `python -m simulator.run` 을 쓰세요.")
-    actor = st.text_input("처리자", key="lab_actor", placeholder="담당자 이름")
+    actor = actor_input("처리자", key="lab_actor", placeholder="담당자 이름")
     if st.button("실험 돌리기", type="primary", disabled=too_big or not (seeds and rhos and algos)):
         if not actor.strip():
             st.error("처리자를 입력해 주세요.")
@@ -191,7 +193,7 @@ with tab3:
         st.info("이 기간에는 서비스일이 없습니다.")
     st.markdown(f"**퇴원 예정 의뢰(아직 요청 아님)**: {len(dem['referrals'])}명")
     if dem["referrals"]:
-        st.dataframe(pd.DataFrame([{"카드": r["card_id"], "대상자": r["beneficiary_id"],
+        st.dataframe(pd.DataFrame([{"카드": r["card_id"], "대상자": elder_label(r["beneficiary_id"]),
                                     "퇴원 예정일": r["planned_discharge_date"],
                                     "서비스": {"hospital_escort": "병원동행", "household_support": "가사지원"}.get(
                                         r["service_type"], r["service_type"] or "")} for r in dem["referrals"]]),
@@ -222,7 +224,7 @@ with tab4:
     jdays = k4.number_input("날짜 수", 1, 30, 10, key="joint_days")
     jalgo = k5.selectbox("방식(배정)", ["nearest", "request_order", "optimize"], key="joint_algo",
                          format_func=lambda a: ALGO_KO[a])
-    jactor = st.text_input("처리자", key="joint_actor", placeholder="담당자 이름")
+    jactor = actor_input("처리자", key="joint_actor", placeholder="담당자 이름")
     if st.button("공동 동행 실험 돌리기", type="primary"):
         if not jactor.strip():
             st.error("처리자를 입력해 주세요.")

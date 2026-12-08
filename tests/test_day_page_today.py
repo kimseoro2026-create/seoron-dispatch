@@ -43,9 +43,9 @@ def test_entered_request_shows_in_box_with_result(monkeypatch, _temp_store):
     assert not day.exception, [e.message for e in day.exception]
     assert day.sidebar.selectbox[0].value == "2026-12-11"
     assert any("직접 넣은 요청 1건" in m.value for m in day.markdown)
-    from f0.names import synthetic_name
+    from app._names import elder_label
     table = next(d.value for d in day.dataframe if "요청번호" in d.value.columns)
-    assert table.iloc[0]["어르신"] == synthetic_name(ben_id)
+    assert table.iloc[0]["어르신"] == elder_label(ben_id)   # 이름(번호)
     result = table.iloc[0][[c for c in table.columns if c.endswith("결과")][0]]
     assert result.startswith(("✅", "❌"))
 

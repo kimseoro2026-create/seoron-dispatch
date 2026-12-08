@@ -41,7 +41,10 @@ def project_modules(root: Path) -> list[str]:
     out = []
     for name, mod in list(sys.modules.items()):
         f = getattr(mod, "__file__", None)
-        if not f or name == "__main__" or name == "app" or name.startswith("app."):
+        # 화면 파일(app/*.py)은 Streamlit 이 다시 실행하므로 뺀다. 다만 화면이 같이 쓰는 도움 모듈(app._names 등)은
+        # 다시 실행되지 않아 예전 것이 남으므로 넣는다(2026-12-07 로컬에서 실제로 발생). 이 파일 자신은 뺀다.
+        if not f or name == "__main__" or name == "app" or name == "app._fresh" \
+                or (name.startswith("app.") and not name.startswith("app._")):
             continue
         try:
             p = Path(f).resolve()

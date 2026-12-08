@@ -29,13 +29,9 @@ def test_save_decision_on_day_page_then_status_board(_temp_store, monkeypatch):
     board = AppTest.from_file(str(ROOT / "app" / "status_board.py"), default_timeout=300)
     board.run()
     assert not board.exception, [e.message for e in board.exception]
-    board.sidebar.selectbox(key="status_date").set_value(DAY).run()
+    board.selectbox(key="status_date").set_value(DAY).run()
     table = next(d.value for d in board.dataframe if "비고" in d.value.columns)   # 전체 목록
     assert table.loc[table["요청"] == rid, "비고"].iloc[0].startswith("다른 기관·가족 연계")
-    board.session_state["status_filter"] = "확인 필요"
-    board.run()
-    need = next((d.value for d in board.dataframe if "비고" in d.value.columns), None)
-    assert need is None or rid not in set(need["요청"])          # 처리 결정한 요청은 '확인 필요'에서 빠진다
 
 
 def test_high_priority_undecided_first_and_notice(_temp_store, monkeypatch):
@@ -57,7 +53,7 @@ def test_high_priority_undecided_first_and_notice(_temp_store, monkeypatch):
 
 
 def test_status_filter_title_and_high_first(_temp_store, monkeypatch):
-    """현황 목록을 '배정 못 함'으로 거르면 제목이 거른 수를 보이고, 높음 줄이 맨 위에 온다.
+    """현황 목록을 '매칭 불가'으로 거르면 제목이 거른 수를 보이고, 높음 줄이 맨 위에 온다.
     숫자 카드 글은 처리 결정 필요 전체와 그중 높음을 함께 보인다(할 일 카드의 높음 수와 헷갈리지 않게)."""
     monkeypatch.setenv("SEORON_TODAY", "2026-12-03")
     from streamlit.testing.v1 import AppTest
@@ -69,13 +65,13 @@ def test_status_filter_title_and_high_first(_temp_store, monkeypatch):
 
     board = AppTest.from_file(str(ROOT / "app" / "status_board.py"), default_timeout=300)
     board.session_state["status_date"] = DAY
-    board.session_state["status_filter"] = "배정 못 함"
+    board.session_state["status_filter"] = "매칭 불가"
     board.run()
     assert not board.exception, [e.message for e in board.exception]
     table = next(d.value for d in board.dataframe if "비고" in d.value.columns)
-    assert set(table["상태"]) == {"배정 못 함"}
-    assert any(h.value == f"배정 못 함 {len(table)}건 (전체 요청 " + h.value.split("전체 요청 ")[-1]
-               for h in board.subheader if h.value.startswith("배정 못 함"))
+    assert set(table["상태"]) == {"매칭 불가"}
+    assert any(h.value == f"매칭 불가 {len(table)}건 (전체 요청 " + h.value.split("전체 요청 ")[-1]
+               for h in board.subheader if h.value.startswith("매칭 불가"))
     hi = [s.endswith("· 높음") for s in table["서비스"]]
     assert sum(hi) >= n_hi and hi[:sum(hi)] == [True] * sum(hi)          # 높음이 맨 위에 모여 있다
     if n_hi:

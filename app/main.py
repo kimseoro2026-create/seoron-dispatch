@@ -1,11 +1,12 @@
 """서로ON 돌봄배정 AI — 화면 진입점.
 
 Streamlit Cloud 의 Main file 은 이 파일(app/main.py)이다. 메뉴는 네 묶음이다.
-  오늘 운영   오늘의 현황(status_board) · 요청 접수(request_intake: request_cards + import_data)
+  오늘 운영   오늘의 현황(status_board) · 돌봄 요청(request_intake: 요청 목록 + 양식 + 메모 + CSV)
               · 배정·승인(day_compare) · 취소·지연 대응(events)
   인력        인력·근무(people: workers + worker_schedule) · 지원자 리스트(applicants)
   효과·리포트 효과 요약(effect_summary) · 부족 자원·비용(shortage_report) · 실험실(lab)
   설정        데이터 연결·출처(sources)
+모든 화면 제목 줄 오른쪽 끝의 기관 이름은 여기서 한 번만 그린다.
 시연에서 실제 운영 화면처럼 보이도록 상단 '가상 데이터' 배너는 두지 않는다(가상 자료라는 점은 시연 영상에서 말한다).
 """
 from __future__ import annotations
@@ -16,6 +17,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+
+import html
 
 import streamlit as st
 
@@ -33,7 +36,7 @@ def _page(name: str, title: str, icon: str, **kw):
     return st.Page(str(APP_DIR / name), title=title, icon=icon, **kw)
 
 
-from app._auth import FIELD_HIDDEN, require_login, sidebar_account  # noqa: E402
+from app._auth import FIELD_HIDDEN, account_card, require_login, sidebar_account  # noqa: E402
 from app._ui import inject_css  # noqa: E402
 
 inject_css()
@@ -43,9 +46,10 @@ hidden = FIELD_HIDDEN if (user and user["mode"] == "field") else ()
 menu = {
     "오늘 운영": [
         ("status_board.py", "오늘의 현황", ":material/home:", {"default": True}),
-        ("request_intake.py", "요청 접수", ":material/inbox:", {}),
+        ("request_intake.py", "돌봄 요청", ":material/inbox:", {}),
         ("day_compare.py", "배정·승인", ":material/event_available:", {}),
         ("events.py", "취소·지연 대응", ":material/sync_problem:", {}),
+        ("my_activity.py", "내 활동 기록", ":material/history:", {"visibility": "hidden"}),   # 왼쪽 위 이름을 눌러 연다
     ],
     "인력": [("people.py", "인력·근무", ":material/group:", {}),
              ("applicants.py", "지원자 리스트", ":material/person_add:", {})],
@@ -56,9 +60,166 @@ menu = {
     ],
     "설정": [("sources.py", "데이터 연결·출처", ":material/cable:", {})],
 }
-nav = st.navigation({g: [_page(f, t, i, **kw) for f, t, i, kw in items if f not in hidden]
-                     for g, items in menu.items() if any(f not in hidden for f, *_ in items)})
-if user:
-    sidebar_account(user)
+# 2026-12-07 화면 개편: 왼쪽 메뉴에는 '오늘 운영'·'인력'만 둔다. 아래 묶음은 화면 파일은 그대로 두고 메뉴에서만 뺀다.
+MENU_OFF = ("효과·리포트", "설정")
+pages = {g: [_page(f, t, i, **kw) for f, t, i, kw in items if f not in hidden]
+         for g, items in menu.items() if g not in MENU_OFF and any(f not in hidden for f, *_ in items)}
+nav = st.navigation(pages, expanded=True)     # 메뉴를 늘 모두 펼쳐 둔다(접힌 묶음 없음)
 
+
+@st.fragment(run_every="30s")
+def _live_popups() -> None:
+    """어느 화면이든 오른쪽 아래 작은 알림 카드(1건씩). '확인'을 누르면 그 건이 사라지고 다음 건이 뜬다.
+
+    초록: 연계 복지관에서 자동 접수된 돌봄 요청. 보라: 홈페이지 온라인으로 들어온 돌봄인력 신청(아직 처리 전).
+    30초마다 다시 본다. 확인한 것은 이 브라우저 창(세션)에서만 기억한다(새로 열면 다시 뜬다).
+    """
+    from app._names import elder_names
+    from app._received import CH_AUTO, PARTNER_NAME, applicant_html, is_online, item_html, received_on
+    from app._today import today_str
+    from store import Store
+
+    store = Store()
+    seen_r = st.session_state.setdefault("partner_seen", set())
+    seen_w = st.session_state.setdefault("applicant_seen", set())
+    reqs = [r for r in received_on(store, ROOT / "data" / "processed", today_str())
+            if r["channel"] == CH_AUTO and r["request_id"] not in seen_r]
+    apps = [a for a in store.applicants("대기") if is_online(a) and a["applicant_id"] not in seen_w]
+    if not reqs and not apps:
+        return
+
+    def _page_of(title: str):
+        return next((p for ps in pages.values() for p in ps if p.title == title), None)
+
+    with st.container(key="pop_stack"):
+        if apps:
+            a0 = sorted(apps, key=lambda a: str(a.get("created_at") or ""))[-1]   # 가장 최근 1건
+            with st.container(key="worker_pop"):
+                if st.button("✕", key="wp_x", type="tertiary", help="닫기 · 지금 쌓인 신청 알림을 모두 닫음"):
+                    seen_w.update(a["applicant_id"] for a in apps)      # 새 신청이 오면 다시 뜬다
+                    st.rerun(scope="fragment")
+                st.markdown("<div class='pp-h'>실시간 돌봄인력 신청 알림</div>"
+                            "<div class='pp-f'>홈페이지 온라인 신청"
+                            + (f" · 남은 알림 {len(apps) - 1}건" if len(apps) > 1 else "") + "</div>"
+                            + applicant_html(a0), unsafe_allow_html=True)
+                x, y = st.columns([1.3, 1])
+                go = _page_of("지원자 리스트")
+                if go is not None and x.button("지원자 리스트로", key="wp_go", width="stretch"):
+                    seen_w.add(a0["applicant_id"])
+                    st.switch_page(go)
+                if y.button("확인", key="wp_ok", type="primary", width="stretch"):
+                    seen_w.add(a0["applicant_id"])
+                    st.rerun(scope="fragment")
+        if reqs:
+            r = reqs[-1]          # 가장 최근에 들어온 1건
+            with st.container(key="partner_pop"):
+                if st.button("✕", key="pp_x", type="tertiary", help="닫기 · 지금 쌓인 요청 알림을 모두 닫음"):
+                    seen_r.update(x["request_id"] for x in reqs)       # 새 요청이 오면 다시 뜬다
+                    st.rerun(scope="fragment")
+                st.markdown(f"<div class='pp-h'>실시간 돌봄요청 접수 알림</div>"
+                            f"<div class='pp-f'>{PARTNER_NAME} 자동 접수"
+                            + (f" · 남은 알림 {len(reqs) - 1}건" if len(reqs) > 1 else "") + "</div>"
+                            + item_html(r, elder_names(store)), unsafe_allow_html=True)
+                x, y = st.columns([1.3, 1])
+                go = _page_of("돌봄 요청")
+                if go is not None and x.button("돌봄 요청으로", key="pp_go", width="stretch"):
+                    seen_r.add(r["request_id"])
+                    st.session_state["req_list_goto"] = {"route": "자동"}     # 요청 목록에서 자동 접수만 보이게
+                    st.switch_page(go)
+                if y.button("확인", key="pp_ok", type="primary", width="stretch"):
+                    seen_r.add(r["request_id"])
+                    st.rerun(scope="fragment")
+
+
+# 이 프로그램을 쓰는 기관 이름. 모든 화면 제목 줄 오른쪽 끝에 늘 보인다(가상 데이터라 '예시'를 붙인다).
+ORG_NAME = "정조효 노인복지관(예시)"
+if user:
+    with st.sidebar, st.container(key="acct_top"):   # 왼쪽 바 맨 위: 누가 들어와 있는지
+        account_card(user)
+with st.sidebar, st.container(key="org_bottom"):     # 왼쪽 바 맨 아래: 어느 기관인지
+    st.markdown(f"<div class='so-org'>{html.escape(ORG_NAME.replace('(예시)', '').strip())}</div>",
+                unsafe_allow_html=True)        # 왼쪽 바 맨 위(아래 CSS order 로 메뉴보다 위에 놓는다)
+    sidebar_account(user)
+st.markdown("<style>"
+    # 화면마다 왼쪽 바에 넣는 설정(배정·승인의 '보기 설정' 등)은 메뉴 아래에 그대로 두고, 이 묶음만 메뉴 위 빈자리에 고정한다.
+    "[data-testid='stSidebarContent'] {position:relative;}"
+    "[data-testid='stSidebarUserContent'] {padding-bottom:6rem;}"
+    ".st-key-worker_pop, .st-key-partner_pop {position:relative;}"
+    ".st-key-wp_x, .st-key-pp_x {position:absolute;top:4px;right:6px;width:auto !important;z-index:2;}"
+    ".st-key-wp_x button, .st-key-pp_x button {min-height:0 !important;padding:0 4px !important;color:#8a93a6 !important;}"
+    ".st-key-wp_x button p, .st-key-pp_x button p {font-size:0.9rem !important;}"
+    ".st-key-wp_x button:hover p, .st-key-pp_x button:hover p {color:#1f2937 !important;}"
+    ".st-key-org_bottom {position:fixed;bottom:56px;width:auto !important;z-index:5;}"
+    "[data-testid='stSidebar'][data-collapsed='true'] .st-key-org_bottom {display:none;}"
+    ".st-key-acct_top {position:absolute;top:44px;left:16px;right:16px;width:auto !important;z-index:5;gap:6px;}"
+    "[data-testid='stSidebarContent']:has(.st-key-acct_card) [data-testid='stSidebarNav'] {margin-top:58px;}"
+    ".so-org {color:#f5c84c;font-size:0.82rem;font-weight:800;letter-spacing:0.02em;margin:0 0 0 2px;}"
+    ".st-key-acct_card {background:#2b3a5c;border-radius:10px;padding:10px 12px;gap:8px;flex-wrap:nowrap;}"
+    ".st-key-acct_card > div:first-child {flex:none;width:auto !important;}"
+    ".st-key-acct_card .st-key-acct_me {flex:1 1 auto;min-width:0;}"
+    ".st-key-acct_card > div:last-child {flex:none;width:auto !important;}"
+    ".st-key-acct_card .ac-nm {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}"
+    ".st-key-acct_me {gap:2px;min-width:0;height:auto !important;}"
+    ".st-key-acct_me > div {height:auto !important;margin:0 !important;}"
+    ".st-key-acct_me [data-testid='stMarkdownContainer'] {margin:0 !important;}"
+    ".st-key-acct_me button {min-height:0 !important;line-height:1.3;}"
+    ".st-key-acct_card .st-key-acct_me button {border:none !important;padding:0 !important;justify-content:flex-start;background:transparent !important;}"
+    ".st-key-acct_me button p {font-size:0.98rem !important;font-weight:700 !important;color:#fff !important;white-space:nowrap;}"
+    ".st-key-acct_me button:hover p {text-decoration:underline;}"
+    ".st-key-acct_card [data-testid='stMarkdownContainer'] > div {display:flex;align-items:center;gap:10px;}"
+    ".st-key-acct_card .ac-av {width:36px;height:36px;flex:none;border-radius:50%;background:#cecbf6;color:#26215c;"
+    "display:flex;align-items:center;justify-content:center;font-weight:800;}"
+    ".st-key-acct_card .ac-nm {color:#fff;font-weight:700;font-size:0.98rem;line-height:1.3;}"
+    ".st-key-acct_card .ac-sub {color:#aab4c8;font-size:0.75rem;line-height:1.3;}"
+    ".st-key-acct_card button {border:1px solid #8a96b0 !important;border-radius:6px !important;padding:1px 8px !important;"
+    "min-height:0 !important;color:#e8ecf5 !important;white-space:nowrap;}"
+    ".st-key-acct_card button p {font-size:0.75rem !important;color:#e8ecf5 !important;}"
+    "</style>", unsafe_allow_html=True)
+
+
+# 각 화면 제목(h1) 줄의 오른쪽 끝에 붙인다. 화면마다 제목은 하나라 CSS 로 한 번에 넣는다.
+st.markdown(
+    "<style>[data-testid='stMainBlockContainer'] {padding-top:3.6rem;}"     # 위쪽 빈칸 줄이기(제목 윗부분이 잘리지 않을 만큼)
+    # 오른쪽 위 Deploy·⋮ 메뉴만 숨긴다(2026-12-07 사용자 요청). 같은 줄에 있는 '왼쪽 바 다시 열기' 단추는 남긴다.
+    "[data-testid='stAppDeployButton'], [data-testid='stMainMenu'] {display:none !important;}"
+    # 모양(<style>)만 담은 빈 칸이 줄마다 띄움을 만들어 제목이 내려간다. 칸만 숨기고 모양은 그대로 적용된다.
+    "[data-testid='stMainBlockContainer'] [data-testid='stElementContainer']:has([data-testid='stMarkdownContainer'] > style:only-child)"
+    " {display:none;}"
+    # 왼쪽 메뉴 글씨를 키운다(바 너비는 그대로)
+    "[data-testid='stSidebarNav'] [data-testid='stSidebarNavLink'] span, [data-testid='stSidebarNav'] [data-testid='stSidebarNavLink'] p {font-size:1.15rem !important;}"
+    "[data-testid='stSidebarNav'] [data-testid='stNavSectionHeader'], [data-testid='stSidebarNav'] header,"
+    " [data-testid='stSidebarNav'] [data-testid='stNavSectionHeader'] span, [data-testid='stSidebarNav'] [data-testid='stNavSectionHeader'] p {font-size:1.05rem !important;font-weight:700 !important;}"
+    "[data-testid='stSidebarNav'] [data-testid='stSidebarNavLink'] {padding-top:6px;padding-bottom:6px;}"
+    # 새 자동 접수 알림 카드: 화면 오른쪽 아래에 떠 있다
+    ".st-key-pop_stack {position:fixed;right:24px;bottom:24px;width:270px;z-index:1000;gap:10px !important;}"
+    ".st-key-partner_pop, .st-key-worker_pop {background:#fff;border:2px solid #1d9e75;border-radius:12px;padding:10px 12px;"
+    "box-shadow:0 8px 24px rgba(15,110,86,.18);gap:6px !important;}"
+    # 돌봄인력 신청 알림은 보라색(돌봄 요청 초록과 구분)
+    ".st-key-worker_pop {border-color:#534ab7;box-shadow:0 8px 24px rgba(83,74,183,.18);}"
+    ".st-key-worker_pop .pp-h {font-size:0.92rem;font-weight:700;color:#26215c;}"
+    ".st-key-worker_pop .pp-f {font-size:0.74rem;color:#5f5e5a;margin-top:1px;}"
+    ".st-key-worker_pop .it {background:#f6f5ff;border-left:3px solid #534ab7;padding:5px 9px;margin-top:6px;}"
+    ".st-key-worker_pop .tm {font-size:0.76rem;color:#534ab7;}"
+    ".st-key-worker_pop .dd {font-size:0.76rem;color:#5f5e5a;}"
+    ".st-key-worker_pop .nm {font-size:0.88rem;font-weight:700;color:#26215c;}"
+    ".st-key-worker_pop [data-testid='stMarkdownContainer'] {padding-bottom:12px;}"
+    ".st-key-worker_pop button {min-height:1.9rem;padding:0 8px;}"
+    ".st-key-worker_pop button p {font-size:0.8rem !important;white-space:nowrap;}"
+    ".st-key-worker_pop button[kind='primary'] {background:#534ab7;border-color:#534ab7;}"
+    ".st-key-partner_pop .pp-h {font-size:0.92rem;font-weight:700;color:#04342c;}"
+    ".st-key-partner_pop .pp-f {font-size:0.74rem;color:#5f5e5a;margin-top:1px;}"
+    ".st-key-partner_pop .it {background:#f4fbf8;border-left:3px solid #1d9e75;padding:5px 9px;margin-top:6px;}"
+    ".st-key-partner_pop .tm, .st-key-partner_pop .dd {font-size:0.76rem;color:#0f6e56;}"
+    ".st-key-partner_pop .nm {font-size:0.88rem;font-weight:700;color:#04342c;}"
+    ".st-key-partner_pop .pp-more {font-size:0.78rem;color:#5f5e5a;margin-top:4px;}"
+    ".st-key-partner_pop [data-testid='stMarkdownContainer'] {padding-bottom:12px;}"
+    ".st-key-partner_pop button {min-height:1.9rem;padding:0 8px;}"
+    ".st-key-partner_pop button p {font-size:0.8rem !important;white-space:nowrap;}"
+    "[data-testid='stMainBlockContainer'] h1 {padding-top:0.25rem;display:flex;align-items:center;justify-content:space-between;"
+    "gap:12px;flex-wrap:wrap;}"
+    f"[data-testid='stMainBlockContainer'] h1::after {{content:'{ORG_NAME}';font-size:0.95rem;font-weight:700;"
+    "color:#1f2937;white-space:nowrap;letter-spacing:0;}</style>",
+    unsafe_allow_html=True,
+)
+_live_popups()
 nav.run()

@@ -16,7 +16,8 @@ APP_DIR = Path(__file__).resolve().parent
 def combined(title: str, caption: str, views: dict[str, str], key: str) -> None:
     """views: {버튼 이름: app/ 아래 파일 이름}."""
     st.title(title)
-    st.caption(caption)
+    if caption:
+        st.caption(caption)
     names = list(views)
     pick = st.segmented_control("보기", names, default=names[0], key=key, label_visibility="collapsed")
     pick = pick or names[0]          # 같은 버튼을 다시 눌러 선택이 풀려도 첫 화면을 보여준다

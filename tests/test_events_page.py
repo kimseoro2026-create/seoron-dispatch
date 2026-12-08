@@ -51,7 +51,7 @@ def test_cancel_flow(_temp_store):
     # 현황: 취소 1건, 하루 계산에서는 빠진다
     stp = AppTest.from_file(str(ROOT / "app" / "status_board.py"), default_timeout=120)
     stp.run()
-    stp.sidebar.selectbox[0].set_value(DATE).run()
+    stp.selectbox(key="status_date").set_value(DATE).run()
     assert next(m.value for m in stp.metric if m.label == "취소") == "1건"
     from planner.data import load_day
     inst = load_day(ROOT / "data" / "processed", DATE, extra_requests=s.ready_requests(DATE),

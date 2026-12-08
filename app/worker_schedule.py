@@ -23,6 +23,10 @@ MOBILITY_KO = {"independent": "자립 보행", "walker": "보행기 사용", "wh
 SERVICE_KO = {"hospital_escort": "병원동행", "household_support": "가사지원"}
 
 store = Store()
+from app._names import elder_label, elder_names, worker_label, worker_names  # noqa: E402
+
+_enames = elder_names(store)
+_wnames = worker_names(store)
 
 if not globals().get("EMBEDDED"):
     st.title("인력 일정 (읽기 전용)")
@@ -59,11 +63,11 @@ c1, c2 = st.columns(2)
 date = c1.selectbox("날짜", dates, index=dates.index(dates_with[0]) if dates_with else 0)
 busy = sorted({c["worker_id"] for c in store.confirmed(date)})
 wid = c2.selectbox("인력", worker_ids, index=worker_ids.index(busy[0]) if busy else 0,
-                   format_func=lambda w: f"{w} (확정 {sum(1 for c in store.confirmed(date) if c['worker_id'] == w)}건)")
+                   format_func=lambda w: f"{worker_label(w, _wnames)} (확정 {sum(1 for c in store.confirmed(date) if c['worker_id'] == w)}건)")
 
 jobs = sorted((c for c in store.confirmed(date) if c["worker_id"] == wid), key=lambda c: c["arrive_min"])
 if not jobs:
-    st.info(f"{date}에 {wid}의 확정 일정이 없습니다. '배정·승인'에서 승인하면 여기에 보입니다.")
+    st.info(f"{date}에 {worker_label(wid, _wnames)}의 확정 일정이 없습니다. '배정·승인'에서 승인하면 여기에 보입니다.")
     st.stop()
 
 from planner.baseline import _occupancy  # noqa: E402
@@ -84,12 +88,12 @@ for j in jobs:
         continue
     end, _ = _occupancy(r, inst.travel, int(j["arrive_min"]))
     escort = r["service_type"] == "hospital_escort"
-    place = f"어르신 댁({r['beneficiary_id']})"
+    place = "어르신 댁"
     if escort:
         place += f" → {hosp_name.get(r['hospital_node'].removeprefix('HOSP:'), '병원')} → 댁"
     rows.append({
         "도착": _hhmm(j["arrive_min"]), "끝": _hhmm(end) if end is not None else "경로 확인 필요",
-        "서비스": SERVICE_KO.get(r["service_type"], r["service_type"]), "대상자": r["beneficiary_id"],
+        "서비스": SERVICE_KO.get(r["service_type"], r["service_type"]), "대상자": elder_label(r["beneficiary_id"], _enames),
         "필요한 위치": place, "병원 예약": _hhmm(r.get("appointment_min")) if escort else "",
         "지원 조건": MOBILITY_KO.get(mobility.get(r["beneficiary_id"]), "확인 필요"),
     })
