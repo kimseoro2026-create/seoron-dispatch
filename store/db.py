@@ -1293,6 +1293,21 @@ class Store:
                                   "updated_at": r["updated_at"]} for r in rows}
 
     # ── 감사 기록 ──────────────────────────────────────────────────────────
+    def audit_by(self, actor: str, limit: int = 300) -> list[dict]:
+        """한 사람이 남긴 처리 기록, 최근 것부터(내 활동 기록 화면용). 기록은 고치지 않는다."""
+        con = self._connect()
+        try:
+            rows = con.execute("SELECT * FROM audit_logs WHERE actor=? ORDER BY id DESC LIMIT ?",
+                               (actor, limit)).fetchall()
+        finally:
+            con.close()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["detail"] = json.loads(d.pop("detail_json"))
+            out.append(d)
+        return out
+
     def audit(self, limit: int = 200) -> list[dict]:
         con = self._connect()
         try:

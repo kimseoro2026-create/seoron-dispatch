@@ -24,7 +24,7 @@ if str(ROOT) not in sys.path:
 import pandas as pd
 import streamlit as st
 
-from app._auth import field_mode
+from app._auth import actor_input, field_mode
 from app._ui import violation_frame  # noqa: E402
 from store import Store
 
@@ -384,8 +384,8 @@ if results:
                "아래 ②에서 누가 언제 어디로 가는지 확인하고, ③에서 승인하면 확정됩니다.")
     if day_cards:
         # 담당자가 직접 넣은 요청이 계산에 들어갔는지, 누가 맡는지를 맨 위에서 바로 보여 준다(12/02 사용자 확인 요청).
-        from f0.names import synthetic_name
-        _names = {p["item_id"]: p.get("name") for p in _store.places("beneficiary")}
+        from app._names import elder_label, elder_names, worker_label, worker_names
+        _names = elder_names(_store)
         _pick = next((a for a in ("AI 최적화", *results) if a in results and results[a]["usable"]), None)
         _asg = {x["request_id"]: x for x in results[_pick]["assignments"]} if _pick else {}
         _una = {u["request_id"]: u for u in results[_pick]["unassigned"]} if _pick else {}
@@ -393,7 +393,7 @@ if results:
         for c in day_cards:
             rid = c["request_id"]
             if rid in _asg:
-                res = f"✅ {_asg[rid]['worker_id']} 인력 · {_hhmm(_asg[rid]['arrive_min'])} 도착"
+                res = f"✅ {worker_label(_asg[rid]['worker_id'], worker_names(_store))} · {_hhmm(_asg[rid]['arrive_min'])} 도착"
             elif rid in _una:
                 res = "❌ 못 맡음 · " + REASON_KO.get(_una[rid].get("reason"), _una[rid].get("reason") or "사유 미상")
             elif rid in plan_exclude:
@@ -405,7 +405,7 @@ if results:
             else:
                 when = f"{_hhmm(c['earliest_start_min'])}~{_hhmm(c['latest_start_min'])} 시작"
             _rows.append({"요청번호": rid,
-                          "어르신": _names.get(c["beneficiary_id"]) or synthetic_name(c["beneficiary_id"]),
+                          "어르신": elder_label(c["beneficiary_id"], _names),
                           "서비스": SERVICE_KO.get(c["service_type"], c["service_type"]), "시간": when,
                           f"{_pick or '계산'} 결과": res})
         with st.container(border=True):
@@ -546,6 +546,9 @@ def _segments(worker_id: str, w: dict, timelines: list[dict]) -> list[tuple[int,
     return out
 
 
+from app._names import worker_label, worker_names  # noqa: E402
+
+
 def _timeline_html(worker_id: str, w: dict, timelines: list[dict]) -> str:
     shift_s, shift_e = int(w["shift_start_min"]), int(w["shift_end_min"])
     span = max(1, shift_e - shift_s)
@@ -556,7 +559,8 @@ def _timeline_html(worker_id: str, w: dict, timelines: list[dict]) -> str:
                  f'background:{PALETTE[kind]};vertical-align:top;" title="{tip}"></div>')
     skills = "·".join(SKILL_KO.get(x, x) for x in w.get("skills", []))
     mode = " · 대중교통 이동" if w.get("travel_mode") == "transit" else ""
-    return (f'<div style="font-size:0.85rem;margin:2px 0 3px;"><b>{worker_id}</b> '
+    from app._names import worker_label, worker_names
+    return (f'<div style="font-size:0.85rem;margin:2px 0 3px;"><b>{worker_label(worker_id, worker_names(_store))}</b> '
             f'<span style="color:{MUTED};">{skills} · 근무 {_hhmm(shift_s)}~{_hhmm(shift_e)}{mode}</span></div>'
             f'<div style="height:26px;border-radius:4px;overflow:hidden;white-space:nowrap;">{bars}</div>'
             f'<div style="margin-bottom:10px;"></div>')
@@ -650,7 +654,7 @@ def _decision_form(a: str, d: dict, urows: list[dict]) -> None:
         choice = c2.selectbox("처리 결정", list(UNASSIGNED_DECISIONS) + ["결정 지우기"], key=f"dec_choice_{a}")
         c3, c4 = st.columns([3, 2])
         memo = c3.text_input("메모 (예: 병원에 11시로 변경 문의, 딸이 동행)", key=f"dec_memo_{a}")
-        actor = c4.text_input("담당자", key=f"dec_actor_{a}")
+        actor = actor_input("담당자", where=c4, key=f"dec_actor_{a}")
         if st.button("처리 결정 저장", key=f"dec_save_{a}", disabled=not actor.strip()):
             _store.set_unassigned_decision(date, rid, None if choice == "결정 지우기" else choice,
                                            memo=memo, actor=actor)
@@ -683,7 +687,7 @@ def _render_day(a: str) -> None:
                    "'모든 인력 보기'를 켜면 다 보입니다.")
 
     with st.expander("일정을 표로 보기"):
-        rows_t = [{"인력": wid, "시작": _hhmm(sa), "끝": _hhmm(sb), "하는 일": kind, "요청": text}
+        rows_t = [{"인력": worker_label(wid, worker_names(_store)), "시작": _hhmm(sa), "끝": _hhmm(sb), "하는 일": kind, "요청": text}
                   for wid in show_wids
                   for sa, sb, kind, text in _segments(wid, workers_map[wid], d["timelines"])
                   if kind != "빈 시간"]
@@ -782,11 +786,11 @@ if transit_share > 0 and results and not field_mode():   # 현장 체험에서�
                 ch = []
                 for rid in _res["retimed"]:
                     if rid in first and rid in last:
-                        ch.append({"요청": rid, "인력": last[rid]["worker_id"], "원래 도착": _hhmm(first[rid]["arrive_min"]),
+                        ch.append({"요청": rid, "인력": worker_label(last[rid]["worker_id"], worker_names(_store)), "원래 도착": _hhmm(first[rid]["arrive_min"]),
                                    "실제 값 기준 도착": _hhmm(last[rid]["arrive_min"]), "바뀜": "시각 늦춤"})
                 for rid in _res["dropped"]:
                     if rid in first:
-                        ch.append({"요청": rid, "인력": first[rid]["worker_id"], "원래 도착": _hhmm(first[rid]["arrive_min"]),
+                        ch.append({"요청": rid, "인력": worker_label(first[rid]["worker_id"], worker_names(_store)), "원래 도착": _hhmm(first[rid]["arrive_min"]),
                                    "실제 값 기준 도착": "—", "바뀜": "시간창에 못 들어가 빠짐"})
                 if ch:
                     st.dataframe(pd.DataFrame(ch), width="stretch", hide_index=True)
@@ -921,17 +925,18 @@ else:
             if b is None:
                 return "새로 배정"
             if b["worker_id"] != a["worker_id"]:
-                return f"인력 바뀜({b['worker_id']}→{a['worker_id']})"
+                return f"인력 바뀜({worker_label(b['worker_id'], _wn)}→{worker_label(a['worker_id'], _wn)})"
             if int(b["arrive_min"]) != int(a["arrive_min"]):
                 return f"시각 바뀜({_hhmm(b['arrive_min'])}→{_hhmm(a['arrive_min'])})"
             return "같음"
 
         from app._approval_rows import KEEP_WORKER
-        from f0.names import synthetic_name
-        _ben_names = {p["item_id"]: p.get("name") for p in _store.places("beneficiary")}
+        from app._names import elder_label, elder_names, worker_label, worker_names
+        _ben_names = elder_names(_store)
+        _wn = worker_names(_store)
 
         def _ben_label(bid):
-            return f"{_ben_names.get(bid) or synthetic_name(bid)} ({bid})"
+            return elder_label(bid, _ben_names)
 
         rows = []
         for a in proposal:
@@ -940,7 +945,7 @@ else:
             rows.append({
                 "요청": a["request_id"],
                 "대상자": _ben_label(req["beneficiary_id"]),
-                "인력": a["worker_id"],
+                "인력": worker_label(a["worker_id"], _wn),
                 "도착 시각": _hhmm(a["arrive_min"]),
                 "서비스": "병원동행" if req["service_type"] == "hospital_escort" else "가사지원",
                 "지금 상태": "확정" if done else "확정 대기",
@@ -981,7 +986,7 @@ else:
         cols = st.columns([1, 1, 3])
         apply_clicked = cols[0].button("승인 적용", type="primary")
         reset_clicked = cols[1].button("확정 초기화", help="실험용: 이 날짜의 확정을 모두 해제합니다. 기록은 남습니다.")
-        approver = cols[2].text_input("승인자", value=st.session_state.get("approver", "담당자"),
+        approver = actor_input("승인자", where=cols[2], value=st.session_state.get("approver", "담당자"),
                                       label_visibility="collapsed", placeholder="승인자 이름")
         st.session_state["approver"] = approver
 
@@ -1031,6 +1036,7 @@ else:
         st.markdown(f"**{date} 확정된 배정 {len(confirmed)}건** (일정 버전 {_store.schedule_version(date)})")
         cdf = pd.DataFrame(confirmed)[["request_id", "worker_id", "arrive_min", "actor", "run_id"]]
         cdf["arrive_min"] = cdf["arrive_min"].map(_hhmm)
+        cdf["worker_id"] = cdf["worker_id"].map(lambda w: worker_label(w, worker_names(_store)))
         cdf = cdf.rename(columns={"request_id": "요청", "worker_id": "인력", "arrive_min": "도착 시각",
                                   "actor": "승인자", "run_id": "계산 실행 ID"})
         st.dataframe(cdf, width="stretch", hide_index=True)

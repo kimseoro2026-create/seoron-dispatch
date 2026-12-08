@@ -1,4 +1,4 @@
-"""'새 요청 넣기' 빈칸 양식 → 저장소 요청(ready) 흐름, 현장 체험 메모 화면 단순화."""
+"""'요청 접수' 빈칸 양식 → 저장소 요청(ready) 흐름, 현장 체험 메모 화면 단순화."""
 import datetime as dt
 from pathlib import Path
 
@@ -19,6 +19,14 @@ def _btn(at, label):
     return next(b for b in at.button if b.label == label)
 
 
+def _sel(at, label):
+    return next(s for s in at.selectbox if s.label == label)
+
+
+def _svc(at):
+    return next(r for r in at.radio if r.label == "서비스")
+
+
 def _first_day():
     d = pd.read_csv(ROOT / "data/processed/requests.csv", usecols=["service_date"])["service_date"]
     return dt.date.fromisoformat(d.min())
@@ -31,17 +39,17 @@ def _who(at):
 def test_household_form_puts_ready_request(_temp_store):
     at = _form().run()
     assert not at.exception, [e.message for e in at.exception]
-    assert _btn(at, "확인했어요 → 배정에 넣기").disabled          # 빈칸이 있으면 누를 수 없다
-    from f0.names import synthetic_name
-    assert synthetic_name("B0001") in at.selectbox[0].format_func("B0001")   # 이름으로 찾는다
+    assert _btn(at, "이대로 접수하기").disabled          # 빈칸이 있으면 누를 수 없다
+    from app._names import elder_label
+    assert elder_label("B0001") in at.selectbox[0].format_func("B0001")   # 가린 이름(번호)으로 찾는다
     at.selectbox[0].set_value("B0001").run()
-    at.radio[0].set_value("가사지원").run()
+    _svc(at).set_value("가사지원").run()
     at.date_input[0].set_value(_first_day()).run()
-    at.time_input[0].set_value(dt.time(10, 0)).run()              # 시작하면 좋은 시각, 여유 기본 앞뒤 30분
-    at.number_input[0].set_value(120).run()
+    _sel(at, "시작하면 좋은 시각").set_value("10:00").run()          # 여유 기본 앞뒤 30분
+    _sel(at, "필요한 시간").set_value("2시간").run()
     _who(at)
-    assert not _btn(at, "확인했어요 → 배정에 넣기").disabled
-    _btn(at, "확인했어요 → 배정에 넣기").click().run()
+    assert not _btn(at, "이대로 접수하기").disabled
+    _btn(at, "이대로 접수하기").click().run()
     assert not at.exception, [e.message for e in at.exception]
 
     from store import Store
@@ -63,15 +71,20 @@ def test_escort_form_window_from_appointment_and_discharge_priority(_temp_store)
     day = _first_day()
     at = _form().run()
     at.selectbox[0].set_value("B0002").run()
-    at.radio[0].set_value("병원동행").run()
+    _svc(at).set_value("병원동행").run()
     at.date_input[0].set_value(day).run()
-    at.time_input[0].set_value(dt.time(10, 30)).run()            # 예약 시각
-    at.number_input[0].set_value(90).run()
-    pick = next(s for s in at.selectbox if s.label == "병원 고르기")   # 적는 대로 좁혀지는 칸(목록 전체가 들어 있다)
-    pick.set_value(dup["hospital_id"]).run()
+    _sel(at, "병원 예약 시각").set_value("10:30").run()
+    _sel(at, "병원에 머무는 시간").set_value("1시간 30분").run()
+    _sel(at, "병원").set_value(dup["hospital_id"]).run()          # 이름 · 주소로 고른다
+    next(r for r in at.radio if r.label == "요청한 사람").set_value("보호자").run()
+    next(t for t in at.text_input if t.label == "진료과").input("정형외과").run()
+    next(r for r in at.radio if r.label == "이동 도구").set_value("휠체어").run()
+    next(r for r in at.radio if r.label == "귀가까지 함께").set_value("함께 귀가").run()
+    preview = " ".join(m.value for m in at.markdown)
+    assert "접수 전" in preview and "정형외과" in preview and "휠체어" in preview   # 오른쪽 완성 카드 미리 보기
     at.date_input[1].set_value(day - dt.timedelta(days=3)).run()   # 실제 퇴원 3일 뒤
     _who(at)
-    _btn(at, "확인했어요 → 배정에 넣기").click().run()
+    _btn(at, "이대로 접수하기").click().run()
     assert not at.exception, [e.message for e in at.exception]
     from store import Store
     r = Store(_temp_store).ready_requests()[0]
@@ -80,6 +93,10 @@ def test_escort_form_window_from_appointment_and_discharge_priority(_temp_store)
     assert r["earliest_start_min"] == 630 - cfg["escort_depart_window_min"]
     assert r["latest_start_min"] == 630 - cfg["arrival_buffer_min"]
     assert r["priority"] == 2
+    assert "department" not in r and "mobility_aid" not in r                 # 기록용 칸은 배정 입력에 섞지 않는다
+    from app._request_card import request_fields
+    v, _ = request_fields(Store(_temp_store), ROOT / "data/processed", r["request_id"])
+    assert (v["requester"], v["department"], v["mobility_aid"], v["return_trip"]) == ("보호자", "정형외과", "휠체어", "함께 귀가")
 
 
 def test_new_beneficiary_and_api_hospital_flow_into_day(_temp_store, monkeypatch):
@@ -97,15 +114,15 @@ def test_new_beneficiary_and_api_hospital_flow_into_day(_temp_store, monkeypatch
     at.selectbox[2].set_value("walker").run()
     _btn(at, "이 어르신 등록").click().run()
     assert not at.exception, [e.message for e in at.exception]
-    assert "김동민" in at.selectbox[0].format_func(at.selectbox[0].value)     # 등록하자마자 골라져 있다
-    at.radio[0].set_value("병원동행").run()
+    assert "김동민" in at.selectbox[0].format_func(at.selectbox[0].value)     # 등록하자마자 골라져 있다(전체 이름)
+    _svc(at).set_value("병원동행").run()
     at.date_input[0].set_value(day).run()
-    at.time_input[0].set_value(dt.time(11, 0)).run()
-    at.number_input[0].set_value(60).run()
+    _sel(at, "병원 예약 시각").set_value("11:00").run()
+    _sel(at, "병원에 머무는 시간").set_value("1시간").run()
     next(t for t in at.text_input if t.label == "병원 이름").input("방주").run()
-    _btn(at, "심평원에서 실시간 찾기").click().run()
-    next(s for s in at.selectbox if s.label == "병원 고르기").set_value("TESTYKIHO1").run()
-    _btn(at, "확인했어요 → 배정에 넣기").click().run()
+    _btn(at, "그래도 없으면 심평원에서 실시간 찾기").click().run()
+    assert _sel(at, "병원").value == "TESTYKIHO1"                   # 하나만 찾았으면 바로 골라진다
+    _btn(at, "이대로 접수하기").click().run()
     assert not at.exception, [e.message for e in at.exception]
 
     from planner.data import load_day
@@ -124,14 +141,24 @@ def test_new_beneficiary_and_api_hospital_flow_into_day(_temp_store, monkeypatch
         assert (w0, mine["home_node"]) in inst.travel
 
 
+def test_time_and_duration_typed_by_hand():
+    """목록에 없는 값을 직접 적어도 읽는다. 못 읽는 글은 빈칸과 구분한다('' / 0)."""
+    from app._form_time import _dur, _parse_dur, _parse_time
+    assert [_parse_time(v) for v in ("10:30", "1030", "930", "9시 45분", "10", None, "")] ==         ["10:30", "10:30", "09:30", "09:45", "10:00", None, None]
+    assert _parse_time("아무거나") == "" and _parse_time("25:00") == ""
+    assert [_parse_dur(v, 10, 480) for v in ("1시간 30분", "90", "90분", "1:30", "2시간", None)] == [90, 90, 90, 90, 120, None]
+    assert _parse_dur("9시간", 10, 480) == 0 and _parse_dur("모름", 10, 480) == 0
+    assert (_dur(90), _dur(60), _dur(40)) == ("1시간 30분", "1시간", "40분")
+
+
 def test_api_search_failure_is_shown_not_hidden(_temp_store, monkeypatch):
     import adapters.hospital_search as hs
     monkeypatch.setattr(hs, "search_hospitals",
                         lambda name: hs.SearchResult(ok=False, error="병원 검색 API가 제때 응답하지 않았습니다."))
     at = _form().run()
-    at.radio[0].set_value("병원동행").run()
+    _svc(at).set_value("병원동행").run()
     next(t for t in at.text_input if t.label == "병원 이름").input("없는병원이름").run()
-    _btn(at, "심평원에서 실시간 찾기").click().run()
+    _btn(at, "그래도 없으면 심평원에서 실시간 찾기").click().run()
     assert any("제때 응답하지" in e.value for e in at.error)
 
 
@@ -232,13 +259,13 @@ def test_wide_list_hospital_is_found_without_api(_temp_store):
     day = _first_day()
     at = _form().run()
     at.selectbox[0].set_value("B0003").run()
-    at.radio[0].set_value("병원동행").run()
+    _svc(at).set_value("병원동행").run()
     at.date_input[0].set_value(day).run()
-    at.time_input[0].set_value(dt.time(11, 0)).run()
-    at.number_input[0].set_value(60).run()
-    next(s for s in at.selectbox if s.label == "병원 고르기").set_value(outside["hospital_id"]).run()
+    _sel(at, "병원 예약 시각").set_value("11:00").run()
+    _sel(at, "병원에 머무는 시간").set_value("1시간").run()
+    _sel(at, "병원").set_value(outside["hospital_id"]).run()
     _who(at)
-    _btn(at, "확인했어요 → 배정에 넣기").click().run()
+    _btn(at, "이대로 접수하기").click().run()
     assert not at.exception, [e.message for e in at.exception]
     from store import Store
     s = Store(_temp_store)
@@ -246,14 +273,33 @@ def test_wide_list_hospital_is_found_without_api(_temp_store):
     assert s.ready_requests()[0]["hospital_node"] == f"HOSP:{outside['hospital_id']}"
 
 
+def test_submit_inside_intake_goes_to_list_with_notice(_temp_store):
+    """돌봄 요청 안에서 접수하면 요청 목록으로 넘어가고, 방금 넣은 요청을 알림과 함께 펼쳐 보여 준다."""
+    from streamlit.testing.v1 import AppTest
+    at = AppTest.from_file(str(ROOT / "app" / "request_intake.py"), default_timeout=180)
+    at.session_state["intake_view"] = "요청 접수"
+    at.run()
+    assert not at.exception, [e.message for e in at.exception]
+    at.selectbox[0].set_value("B0001").run()
+    _svc(at).set_value("가사지원").run()
+    at.date_input[0].set_value(_first_day()).run()
+    _sel(at, "시작하면 좋은 시각").set_value("10:00").run()
+    _sel(at, "필요한 시간").set_value("2시간").run()
+    _who(at)
+    _btn(at, "이대로 접수하기").click().run()
+    assert not at.exception, [e.message for e in at.exception]
+    assert at.session_state["intake_view"] == "요청 목록"
+    assert any("접수했습니다" in m.value and "카드-양식-" in m.value for m in at.markdown)
+
+
 def test_hospital_pick_lists_everything_without_typing(_temp_store):
     """병원 고르기 칸에 권역·미리 받은 목록이 처음부터 들어 있어, 엔터 없이 적는 대로 좁혀진다."""
     at = _form().run()
-    at.radio[0].set_value("병원동행").run()
-    pick = next(s for s in at.selectbox if s.label == "병원 고르기")
+    _svc(at).set_value("병원동행").run()
+    pick = next(s for s in at.selectbox if s.label == "병원")
     region = pd.read_csv(ROOT / "data/processed/hospitals.csv", dtype={"hospital_id": str})
     assert len(pick.options) >= len(region)                        # 이름을 적기 전부터 전체 목록
-    assert next(b for b in at.button if b.label == "심평원에서 실시간 찾기").disabled   # 이름 전엔 꺼짐
+    assert next(b for b in at.button if b.label == "그래도 없으면 심평원에서 실시간 찾기").disabled   # 이름 전엔 꺼짐
 
 
 @pytest.mark.parametrize("kind, word", [("timeout", "25초"), ("server", "느려")])

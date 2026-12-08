@@ -31,7 +31,7 @@ def test_screens_open_on_day_without_virtual_requests(_temp_store):
     day = _extra_day()
     for page in ("status_board.py", "day_compare.py"):
         at = AppTest.from_file(str(ROOT / "app" / page), default_timeout=180).run()
-        at.sidebar.selectbox[0].set_value(day).run()
+        (at.selectbox(key="status_date") if page == "status_board.py" else at.sidebar.selectbox[0]).set_value(day).run()
         assert not at.exception, (page, [e.message for e in at.exception])
         if page == "day_compare.py":                     # 빈 날을 '해 없음' 실패로 보이지 않게
             assert any("아직 들어온 요청이 없습니다" in m.value for m in at.info)

@@ -84,6 +84,7 @@ def test_login_flow_field_user(tmp_path, monkeypatch):
     at.button[0].click().run()
     assert not at.exception, [e.message for e in at.exception]
     assert at.session_state["auth_user"] == "복지사A" and at.session_state["auth_mode"] == "field"
-    assert any("현장 체험 화면" in c.value for c in at.sidebar.caption)
+    assert any(b.key == "acct_name" and b.label == "복지사A" for b in at.sidebar.button)   # 왼쪽 위 로그인 카드
+    assert at.session_state["auth_name"] == "복지사A"         # 이름·직함을 안 넣으면 아이디로 기록
     assert any(t.value == "오늘의 돌봄 현황" for t in at.title)
     assert auth.user_db_path("복지사A").exists()                    # 이 아이디 파일에 기록

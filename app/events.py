@@ -20,6 +20,7 @@ import streamlit as st
 from planner.replan import (KIND_CANCEL, KIND_DELAY, KIND_EXTEND, KIND_KO, REFILL_REASON_KO, event_id,
                             plan_event)
 from store import Store
+from app._auth import actor_input  # noqa: E402
 from app._ui import violation_frame  # noqa: E402
 
 DATA = ROOT / "data" / "processed"
@@ -80,11 +81,17 @@ kind_label = st.radio("종류", [KIND_KO[KIND_CANCEL], KIND_KO[KIND_DELAY], KIND
 kind = {v: k for k, v in KIND_KO.items()}[kind_label]
 
 
+from app._names import elder_label, elder_names, worker_label, worker_names  # noqa: E402
+
+_enames = elder_names(store)
+_wnames = worker_names(store)
+
+
 def _label(rid: str) -> str:
     r = by_id[rid]
     c = conf_by.get(rid)
-    tail = f"확정 {c['worker_id']} {_hhmm(c['arrive_min'])}" if c else "확정 안 됨"
-    return f"{rid} · {r['beneficiary_id']} · {SERVICE_KO[r['service_type']]} · {tail}"
+    tail = f"확정 {worker_label(c['worker_id'], _wnames)} {_hhmm(c['arrive_min'])}" if c else "확정 안 됨"
+    return f"{rid} · {elder_label(r['beneficiary_id'], _enames)} · {SERVICE_KO[r['service_type']]} · {tail}"
 
 
 options = sorted(conf_by) if kind == KIND_EXTEND else sorted(by_id, key=lambda x: (x not in conf_by, x))
@@ -123,12 +130,12 @@ if saved:
         st.warning(n)
     if p.changes:
         st.dataframe(pd.DataFrame([{
-            "요청": c["request_id"], "대상자": c["beneficiary_id"], "바뀜": c["kind"],
-            "전": f"{c['worker_before']} {_hhmm(c['arrive_before'])}" if c["worker_before"] else "-",
-            "후": f"{c['worker_after']} {_hhmm(c['arrive_after'])}" if c["worker_after"] else "-",
+            "요청": c["request_id"], "대상자": elder_label(c["beneficiary_id"], _enames), "바뀜": c["kind"],
+            "전": f"{worker_label(c['worker_before'], _wnames)} {_hhmm(c['arrive_before'])}" if c["worker_before"] else "-",
+            "후": f"{worker_label(c['worker_after'], _wnames)} {_hhmm(c['arrive_after'])}" if c["worker_after"] else "-",
         } for c in p.changes]), hide_index=True, width="stretch")
-        people = sorted({c["beneficiary_id"] for c in p.changes})
-        staff = sorted({w for c in p.changes for w in (c["worker_before"], c["worker_after"]) if w})
+        people = sorted({elder_label(c["beneficiary_id"], _enames) for c in p.changes})
+        staff = sorted({worker_label(w, _wnames) for c in p.changes for w in (c["worker_before"], c["worker_after"]) if w})
         st.markdown(f"**담당자가 연락·확인할 곳**: 어르신 {len(people)}명({', '.join(people)}), "
                     f"인력 {len(staff)}명({', '.join(staff) or '-'}). 앱은 알림을 보내지 않습니다.")
     if p.refill_reason:
@@ -141,7 +148,7 @@ if saved:
         st.dataframe(violation_frame(p.violations), hide_index=True, width="stretch")
     if p.ok:
         a1, a2, a3 = st.columns([1, 1, 2])
-        actor = a3.text_input("처리자", key="event_actor", placeholder="담당자 이름")
+        actor = actor_input("처리자", where=a3, key="event_actor", placeholder="담당자 이름")
         if a1.button("이대로 적용", type="primary", disabled=saved["eid"] != eid):
             if not actor.strip():
                 st.error("처리자를 입력해 주세요.")

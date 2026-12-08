@@ -37,7 +37,7 @@ def test_no_strike_escapes_tilde_once():
     assert no_strike("물결 없음") == "물결 없음"
 
 
-@pytest.mark.parametrize("page,second", [("request_intake.py", "CSV 자료 불러오기")])
+@pytest.mark.parametrize("page,second", [("request_intake.py", "상담 메모 붙여넣기")])
 def test_combined_pages_switch_views(page, second):
     at = _app(page).run()
     assert not at.exception, [e.message for e in at.exception]

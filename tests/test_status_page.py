@@ -23,9 +23,9 @@ def test_status_flow(_temp_store):
     st_page.run()
     assert not st_page.exception, [e.message for e in st_page.exception]
     date = "2026-11-02"
-    st_page.sidebar.selectbox[0].set_value(date).run()
-    assert _metric(st_page, "확정 대기") == "0건" and _metric(st_page, "계산 전") != "0건"
-    assert any("아직 계산하지 않았습니다" in m.value for m in st_page.markdown)
+    st_page.selectbox(key="status_date").set_value(date).run()
+    assert _metric(st_page, "승인 기다림") == "0건" and _metric(st_page, "매칭 기다림") != "0건"
+    assert any("매칭을 아직 하지 않았습니다" in m.value for m in st_page.markdown)
 
     # 하루 배정 비교에서 같은 날짜 계산 + 모두 수락 → 승인
     day = AppTest.from_file(str(ROOT / "app" / "day_compare.py"), default_timeout=180)
@@ -37,15 +37,15 @@ def test_status_flow(_temp_store):
 
     st_page.run()
     assert not st_page.exception, [e.message for e in st_page.exception]
-    assert _metric(st_page, "계산 전") == "0건"
+    assert _metric(st_page, "매칭 기다림") == "0건"
     confirmed = int(_metric(st_page, "확정").rstrip("건"))
-    assert confirmed > 0 and _metric(st_page, "확정 대기") == "0건"     # AI 최적화안을 모두 확정했으므로
-    assert int(_metric(st_page, "배정 못 함").rstrip("건")) > 0
+    assert confirmed > 0 and _metric(st_page, "승인 기다림") == "0건"     # AI 최적화안을 모두 확정했으므로
+    assert int(_metric(st_page, "매칭 불가").rstrip("건")) > 0
     total = sum(int(m.value.rstrip("건")) for m in st_page.metric)     # 상태별 건수 합 = 목록 행 수
     assert len(_table(st_page)) == total
 
     # 서비스 필터를 바꿔도 숫자와 표가 같다
-    st_page.sidebar.selectbox[2].set_value("병원동행").run()
+    st_page.selectbox(key="status_service").set_value("병원동행").run()
     total = sum(int(m.value.rstrip("건")) for m in st_page.metric)
     table = _table(st_page)
     assert len(table) == total and all(v.startswith("병원동행") for v in table["서비스"])
@@ -60,6 +60,8 @@ def test_weather_shows_real_today_and_tomorrow_without_live_call(_temp_store):
     from adapters import weather
     page = AppTest.from_file(str(ROOT / "app" / "status_board.py"), default_timeout=120)
     page.run()
+    assert not page.exception, [e.message for e in page.exception]
+    page.button(key="wx_toggle").click().run()          # 작은 날씨 카드에서 '자세히 보기'를 펼친다
     assert not page.exception, [e.message for e in page.exception]
     today = dt.datetime.now(weather.KST).date()
     md = " ".join(m.value for m in page.markdown)

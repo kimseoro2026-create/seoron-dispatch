@@ -51,6 +51,9 @@ data/llm_logs/
 
 # 운영 데이터 저장소(SQLite). 실행하면 생기는 파일이라 저장소에 넣지 않는다.
 data/store/
+
+# 동네별 날씨 예보(화면에서 받은 실행 부산물)
+data/raw/weather_grid/
 # 서버 화면이 새로 받은 날씨 예보(git pull 충돌 방지, 2026-12-07)
 data/raw/weather_forecast_live.csv
 data/raw/*.tmp

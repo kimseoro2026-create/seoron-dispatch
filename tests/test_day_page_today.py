@@ -29,12 +29,12 @@ def test_entered_request_shows_in_box_with_result(monkeypatch, _temp_store):
     import pandas as pd
     ben_id = str(pd.read_csv(DATA / "beneficiaries.csv", dtype={"beneficiary_id": str})["beneficiary_id"].iloc[0])
     form.selectbox[0].set_value(ben_id).run()   # 2026-12-08 어르신 80명으로 줄여 ID가 띄엄띄엄이다
-    form.radio[0].set_value("가사지원").run()
+    next(r for r in form.radio if r.label == "서비스").set_value("가사지원").run()
     form.date_input[0].set_value(dt.date(2026, 12, 11)).run()
-    form.time_input[0].set_value(dt.time(10, 0)).run()
-    form.number_input[0].set_value(120).run()
+    next(x for x in form.selectbox if x.label == "시작하면 좋은 시각").set_value("10:00").run()
+    next(x for x in form.selectbox if x.label == "필요한 시간").set_value("2시간").run()
     next(t for t in form.text_input if t.label == "넣는 사람").input("테스트").run()
-    next(b for b in form.button if b.label == "확인했어요 → 배정에 넣기").click().run()
+    next(b for b in form.button if b.label == "이대로 접수하기").click().run()
     assert form.session_state["goto_date"] == "2026-12-11"
 
     day = _day_page()
@@ -43,9 +43,9 @@ def test_entered_request_shows_in_box_with_result(monkeypatch, _temp_store):
     assert not day.exception, [e.message for e in day.exception]
     assert day.sidebar.selectbox[0].value == "2026-12-11"
     assert any("직접 넣은 요청 1건" in m.value for m in day.markdown)
-    from f0.names import synthetic_name
+    from app._names import elder_label
     table = next(d.value for d in day.dataframe if "요청번호" in d.value.columns)
-    assert table.iloc[0]["어르신"] == synthetic_name(ben_id)
+    assert table.iloc[0]["어르신"] == elder_label(ben_id)   # 이름(번호)
     result = table.iloc[0][[c for c in table.columns if c.endswith("결과")][0]]
     assert result.startswith(("✅", "❌"))
 
