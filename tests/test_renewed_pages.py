@@ -63,6 +63,12 @@ def test_main_menu_has_four_groups():
         assert (ROOT / "app" / f).exists() and f in src
 
 
+def test_main_opens_without_login():
+    """2026-12-08: 로그인 계정이 없을 때(로컬) user=None 으로 sidebar_account 를 불러 첫 화면이 깨졌다."""
+    at = _app("main.py").run()
+    assert not at.exception, [e.message for e in at.exception]
+
+
 def test_no_page_shadows_a_package():
     """app/ 아래 페이지 이름이 최상위 패키지와 같으면 import 가 페이지 파일을 잡는다(intake 충돌 재발 방지)."""
     pkgs = {p.name for p in ROOT.iterdir() if p.is_dir() and (p / "__init__.py").exists()}

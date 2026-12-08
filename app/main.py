@@ -139,7 +139,8 @@ if user:
 with st.sidebar, st.container(key="org_bottom"):     # 왼쪽 바 맨 아래: 어느 기관인지
     st.markdown(f"<div class='so-org'>{html.escape(ORG_NAME.replace('(예시)', '').strip())}</div>",
                 unsafe_allow_html=True)        # 왼쪽 바 맨 위(아래 CSS order 로 메뉴보다 위에 놓는다)
-    sidebar_account(user)
+    if user:                                   # 로그인 없이 여는 경우(로컬·계정 미설정)는 user 가 None
+        sidebar_account(user)
 st.markdown("<style>"
     # 화면마다 왼쪽 바에 넣는 설정(배정·승인의 '보기 설정' 등)은 메뉴 아래에 그대로 두고, 이 묶음만 메뉴 위 빈자리에 고정한다.
     "[data-testid='stSidebarContent'] {position:relative;}"
