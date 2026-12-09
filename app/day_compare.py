@@ -36,7 +36,7 @@ from store import Store
 _store = Store()
 DATA = ROOT / "data" / "processed"
 FIELD = field_mode()
-TABS = ["매칭 결과", "매칭하기", "승인하기", "매칭 불가 처리"]
+TABS = ["자동 매칭 결과", "직접매칭", "확인·승인하기", "매칭 불가 처리"]
 ALGOS = ["AI 최적화", "근거리", "신청순"]
 
 st.markdown("""<style>
@@ -234,7 +234,7 @@ def _cat(u: dict) -> str:
 _ss = st.session_state
 dates = _dates()
 if not dates:
-    st.title("매칭/돌봄·배정")
+    st.title("돌봄·배정 승인")
     st.error("data/processed/requests.csv 가 없습니다. python -m f0 all --offline 을 먼저 실행하세요.")
     st.stop()
 # 오늘부터 보인다(지난 날짜는 숨김, 12/02 사용자 요청). 다른 화면에서 넘어오면 그 날짜를 미리 고른다.
@@ -250,7 +250,7 @@ if _ss.get("dc_date") not in dates:
 if _focus == "decide":
     _ss["dm_tab"] = "매칭 불가 처리"
 if _focus in ("approve", "release"):
-    _ss["dm_tab"] = "승인하기"
+    _ss["dm_tab"] = "확인·승인하기"
 _tab_next = _ss.pop("dm_tab_next", None)        # 버튼으로 다른 탭으로 넘길 때(탭 위젯을 그리기 전에 바꾼다)
 if _tab_next in TABS:
     _ss["dm_tab"] = _tab_next
@@ -262,7 +262,7 @@ for _k, _opts, _dflt in (("dm_tab", TABS, TABS[0]), ("dm_algo", ALGOS, "AI 최�
 date = _ss["dc_date"]
 algo = _ss["dm_algo"]
 
-st.title("매칭/돌봄·배정")
+st.title("돌봄·배정 승인")
 import datetime as dt  # noqa: E402
 _d = dt.date.fromisoformat(date)
 h1, h2, h3 = st.columns([3.2, 1.1, 1.1], vertical_alignment="center")
@@ -349,7 +349,7 @@ def _compute(day: str, a: str, plan_exclude: list[str] | tuple = ()) -> dict:
 
 if not _day_reqs:
     # 요청이 없는 운영일에 빈 계산을 '해 없음'(실패)처럼 보이지 않게 한다.
-    st.info("이 날은 아직 들어온 요청이 없음. 왼쪽 메뉴 '돌봄 요청'에서 요청을 넣으면 여기서 매칭함")
+    st.info("이 날은 아직 들어온 요청이 없음. 왼쪽 메뉴 '돌봄 요청·접수'에서 요청을 넣으면 여기서 매칭함")
     st.stop()
 
 # 화면을 열 때는 AI 최적화(오늘의 현황이 읽는 안)와 지금 고른 기준만 계산한다. 다른 기준은 '세 방식 비교'에서.
@@ -420,7 +420,7 @@ def _cands(rid: str, prefer: int | None = None) -> list[dict]:
 # ── 탭(폴더 탭 모양, 2026-12-08) ─────────────────────────────────────────────
 from app._combine import folder_tab_css  # noqa: E402
 
-_count = {"승인하기": len(pending), "매칭 불가 처리": n_open}
+_count = {"확인·승인하기": len(pending), "매칭 불가 처리": n_open}
 st.markdown(folder_tab_css("dm_tab"), unsafe_allow_html=True)
 # 날짜 줄과 탭 줄도 제목 줄(main.py, 위 117px 까지) 아래에 고정한다(2026-12-08 사용자 요청).
 # 줄 사이 16px 띄움도 바탕색으로 채워(padding 16 + margin -16) 고정된 뒤에도 간격이 같고 아래 내용이 비치지 않는다.
@@ -735,7 +735,7 @@ def _manual_box() -> None:
                for rid in targets if rid in req_by_id}
         m1, m2, m3 = st.columns([2.2, 2, 1], vertical_alignment="bottom")
         mrid = m1.selectbox("매칭 불가 요청", list(lab), format_func=lab.get, key=f"dm_mrid_{date}",
-                            help="근무·휴게·자격·시간 규칙을 지키는 돌보미만 보임. 고른 건은 '승인하기'로 가고, "
+                            help="근무·휴게·자격·시간 규칙을 지키는 돌보미만 보임. 고른 건은 '확인·승인하기'로 가고, "
                                  "승인할 때 그날 일정 전체를 다시 검사함")
         cands = _cands(mrid) if mrid else []
         if not cands:
@@ -755,7 +755,7 @@ def _manual_box() -> None:
 
 
 # ── 탭 3: 승인하기 ────────────────────────────────────────────────────────
-DECISIONS = ["보류", "수락", "거부"]
+DECISIONS = ["입력 필요", "수락", "보류", "거부"]      # 처음은 늘 '입력 필요'(2026-12-09 팀 의견: 확인하고 고르게)
 
 
 def _basis(req: dict, a: dict) -> str:
@@ -898,25 +898,33 @@ def _tab_approve() -> None:
             _release_box()
         return
 
-    # 줄마다 결정(수락·거부·보류)과 거부 사유. '모두 수락으로 채우기'는 표를 다시 그려 채운다.
+    # 줄마다 결정(수락·보류·거부)과 거부 사유. 처음은 '입력 필요'이고, 한꺼번에 수락하는 단추는 두지 않는다
+    # (2026-12-09 팀 의견: 위험하고 필요 없음).
     dkey = f"dm_dec|{date}|{d_sel['run_id']}|{current_version}"
     dec: dict[str, dict] = _ss.setdefault(dkey, {})
     vkey = dkey + "|v"
     _ss.setdefault(vkey, 0)
 
-    def _fill_accept() -> None:
-        for a_ in plan_pending:
-            dec[a_["request_id"]] = {"결정": "수락", "거부 사유": dec.get(a_["request_id"], {}).get("거부 사유", "")}
-        _ss[vkey] += 1
-
     _arr = _Arrive("approve", f" {len(plan_pending)}건").__enter__()
-    t1, t0, t2, t3 = st.columns([2.2, 1.2, 1.4, 1.1], vertical_alignment="center")
-    t1.markdown(f"<div class='dm-h'>승인 기다림 {len(plan_pending)}건</div>", unsafe_allow_html=True)
+    # 할 순서(단계 배지): 결정 고르기 → 거부면 사유 → 승인 적용
+    st.markdown("<style>.dm-ap-steps {display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:2px 0 10px;}"
+                ".dm-ap-steps .b {display:inline-flex;align-items:center;height:28px;padding:2px 12px 0;box-sizing:border-box;"
+                "border:1.5px solid #1f2a44;border-radius:999px;color:#1f2a44;background:#fff;font-weight:700;font-size:0.8rem;"
+                "white-space:nowrap;line-height:1;}"
+                ".dm-ap-steps .ln {width:32px;border-top:1.5px solid #d3d7df;position:relative;}"
+                ".dm-ap-steps .ln::after {content:'';position:absolute;right:0;top:-3.75px;width:6px;height:6px;"
+                "border-radius:50%;background:#9aa1ad;}"
+                ".dm-ap-left {color:#a32d2d;font-size:0.88rem;font-weight:600;}</style>"
+                "<div class='dm-ap-steps'><span class='b'>① 결정 고르기 (수락·보류·거부)</span><span class='ln'></span>"
+                "<span class='b'>② 거부면 사유 적기</span><span class='ln'></span><span class='b'>③ 승인 적용</span></div>",
+                unsafe_allow_html=True)
+    t1, t0, t3 = st.columns([3.6, 1.2, 1.1], vertical_alignment="center")
+    hd_slot = t1.empty()                                    # 건수·결정한 수는 표를 읽은 뒤 채운다
     # 로그인하지 않았으면 누가 승인하는지 적는다(감사 기록에 남는다). 로그인했으면 칸 없이 그 이름을 쓴다.
     _ss.setdefault("approver", "담당자")
     actor_input("승인자", where=t0, label_visibility="collapsed", placeholder="승인자 이름", key="approver")
-    t2.button("모두 수락으로 채우기", key="dm_ap_fill", width="stretch", on_click=_fill_accept)
     go = t3.button("승인 적용", key="dm_ap_apply", type="primary", width="stretch")
+    prog_slot = st.empty()                                  # 진행 막대는 제목 줄 아래 전체 너비
 
     rows = []
     for a in plan_pending:
@@ -928,25 +936,196 @@ def _tab_approve() -> None:
                                                 f"{SERVICE_KO.get(r.get('service_type'), '')}",
                      "돌보미": worker_label(a["worker_id"], _wnames), "시간": when,
                      "표시": "직접 매칭" if a.get("manual") else ("돌보미 바꿈" if a.get("modified") else ""),
-                     "결정": d0.get("결정", "보류"), "거부 사유": d0.get("거부 사유", "")})
-    edited = st.data_editor(
-        pd.DataFrame(rows), hide_index=True, width="stretch", key=f"dm_ap_ed|{dkey}|{_ss[vkey]}",
-        disabled=["요청", "어르신 · 서비스", "돌보미", "시간", "표시"],
-        column_config={"결정": st.column_config.SelectboxColumn(options=DECISIONS, required=True, width="small"),
-                       "거부 사유": st.column_config.TextColumn(help="거부할 때 꼭 적기")})
-    for row in edited.to_dict("records"):
-        dec[row["요청"]] = {"결정": row["결정"] or "보류", "거부 사유": (row["거부 사유"] or "").strip()}
+                     "결정": d0.get("결정", DECISIONS[0]), "거부 사유": d0.get("거부 사유", ""),
+                     "_r": r, "_w": a["worker_id"]})
+    # 표: 결정은 수락·보류·거부 세 단추(누르기만 하면 됨), 거부를 누른 줄 아래에만 긴 사유 칸이 열린다.
+    # 처음은 아무것도 안 고른 '입력 필요'(2026-12-09 팀 의견 + 사용자 선택 나안)
+    CHOICES = DECISIONS[1:]                                   # 수락·보류·거부
+    QUICK = ["어르신 입원", "본인 거절", "시간 안 맞음", "돌보미 사정"]
+
+    def _dk(rid_: str) -> str:
+        return f"dm_ap_dec|{dkey}|{_ss[vkey]}|{rid_}"
+
+    def _wk(rid_: str) -> str:
+        return f"dm_ap_why|{dkey}|{_ss[vkey]}|{rid_}"
+
+    def _sk(rid_: str) -> str:                                # 저장한 거부 사유(이 화면에 적어 둠)
+        return f"dm_ap_saved|{dkey}|{_ss[vkey]}|{rid_}"
+
+    def _ek(rid_: str) -> str:                                # 저장한 사유를 고치는 중
+        return f"dm_ap_editing|{dkey}|{_ss[vkey]}|{rid_}"
+
+    def _save(rid_: str) -> None:
+        text = (_ss.get(_wk(rid_)) or "").strip()
+        if text:
+            _ss[_sk(rid_)] = text
+            _ss[_ek(rid_)] = False
+
+    def _edit(rid_: str) -> None:
+        _ss[_ek(rid_)] = True
+        _ss[_wk(rid_)] = _ss.get(_sk(rid_), "")
+
+    def _quick(rid_: str, text: str) -> None:
+        cur = (_ss.get(_wk(rid_)) or "").strip()
+        _ss[_wk(rid_)] = text if not cur else (cur if cur.startswith(text) else f"{text} · {cur}")
+
+    cur_dec = {}
+    for r_ in rows:
+        v_ = _ss.get(_dk(r_["요청"]), r_["결정"] if r_["결정"] in CHOICES else None)
+        cur_dec[r_["요청"]] = v_ if v_ in CHOICES else None
+    n_done = sum(1 for v_ in cur_dec.values() if v_)
+    hd_slot.markdown(f"<div class='dm-h'>승인 기다림 {len(rows)}건 <span style='font-weight:400;color:#5b6475;"
+                     f"font-size:0.85rem'>· {n_done}건 결정함</span></div>", unsafe_allow_html=True)
+    prog_slot.markdown(f"<div class='dm-ap-prog'><i style='width:{int(100 * n_done / max(1, len(rows)))}%'></i></div>",
+                       unsafe_allow_html=True)
+    _W = [0.7, 2.3, 1.4, 1.0, 0.6, 2.5]
+    _css = ["<style>div.st-key-dm_ap_tbl {border:1px solid #dde2ea;border-radius:10px;background:#fff;"
+            "padding:0 0 4px;gap:0;overflow:hidden;}",
+            "div.st-key-dm_ap_tbl [data-testid='stHorizontalBlock'] {padding:8px 16px;gap:12px;"
+            "border-bottom:1px solid #eef1f6;align-items:center;}",
+            "div.st-key-dm_ap_hd {background:#eef1f6;}",
+            "div.st-key-dm_ap_hd [data-testid='stHorizontalBlock'] {padding:10px 16px;align-items:center;}",
+            "div.st-key-dm_ap_tbl [data-testid='stMarkdownContainer'] {margin-bottom:0;}",
+            ".dm-tip {position:relative;display:inline-block;cursor:help;color:#3d5a80;margin-right:3px;}",
+            ".dm-tip .bx {display:none;position:absolute;z-index:1000;left:0;top:130%;width:280px;background:#1f2937;"
+            "color:#fff;font-size:0.8rem;font-weight:400;line-height:1.5;padding:9px 11px;border-radius:8px;white-space:normal;}",
+            ".dm-tip:hover .bx {display:block;}",
+            "div.st-key-dm_ap_tbl [data-testid='stHorizontalBlock'], div.st-key-dm_ap_hd {overflow:visible;}",
+            "[class*='st-key-dmn_'] {gap:4px;flex-wrap:nowrap;}",
+            "[class*='st-key-dmn_'] > div {flex-shrink:0;width:auto !important;}",
+            "[class*='st-key-dmn_'] .dm-ap-td {white-space:nowrap;}",
+            "[class*='st-key-dmn_'] [data-testid='stMarkdownContainer'] {margin-bottom:0 !important;}",
+            "[class*='st-key-dmn_'] [data-testid='stMarkdownContainer'] p {margin:0;line-height:26px;}",
+            "[class*='st-key-dmn_'] button {min-width:max-content;}",
+            "[class*='st-key-dmn_'] button p {overflow:visible !important;text-overflow:clip !important;}",
+            "[class*='st-key-dmn_'] button {min-height:0 !important;padding:1px 8px !important;background:#f5f8fc;"
+            "border-color:#d5deea;white-space:nowrap;}",
+            "[class*='st-key-dmn_'] button p {font-size:0.88rem !important;color:#1f2a44;}",
+            "[class*='st-key-dmn_'] button [data-testid='stIconMaterial'] {display:none;}",
+            ".dm-ap-prog {height:6px;background:#eef1f6;border-radius:3px;overflow:hidden;margin:6px 0 2px;}",
+            ".dm-ap-prog i {display:block;height:100%;background:#2a78d6;}",
+            ".dm-ap-th {font-size:0.85rem;color:#5b6475;font-weight:600;white-space:nowrap;}",
+            ".dm-ap-th.e {color:#1b2a55;font-weight:800;}",
+            ".dm-ap-td {font-size:0.9rem;color:#5b6475;}",
+            ".dm-ap-td b {color:#1f2a44;font-weight:600;}",
+            ".dm-ap-need {color:#a32d2d;font-weight:700;font-size:0.8rem;white-space:nowrap;}",
+            "div.st-key-dm_ap_tbl button[data-variant='segmented_control'] {background:#fff;min-height:32px;width:58px;"
+            "padding:0;justify-content:center;}",
+            "div.st-key-dm_ap_tbl button[data-variant='segmented_control'] p {color:#5b6475;font-size:0.88rem;}",
+            "[class*='st-key-dmr_'] {background:#fffafa;border-bottom:1px solid #eef1f6;padding:10px 16px 12px;gap:8px;}",
+            "[class*='st-key-dms_'] {background:#fffafa;border-bottom:1px solid #eef1f6;padding:8px 16px;}",
+            ".dm-ap-sv {display:flex;align-items:flex-start;gap:10px;font-size:0.88rem;line-height:1.5;}",
+            ".dm-ap-sv .tag {background:#fcebeb;color:#a32d2d;border-radius:5px;padding:1px 7px;font-weight:700;"
+            "font-size:0.78rem;white-space:nowrap;}",
+            ".dm-ap-sv .tx {color:#3d4350;flex:1;}",
+            ".dm-ap-sv .ok {color:#0f6e46;font-weight:700;font-size:0.8rem;white-space:nowrap;}",
+            "[class*='st-key-dms_'] [data-testid='stElementContainer']:has(.dm-ap-sv) {flex:1;}",
+            "[class*='st-key-dms_'] button, [class*='st-key-dmf_'] button {min-height:0 !important;padding:3px 12px !important;}",
+            "[class*='st-key-dms_'] button p {font-size:0.82rem !important;}",
+            "[class*='st-key-dmf_'] button {background:#a32d2d !important;border-color:#a32d2d !important;}",
+            "[class*='st-key-dmf_'] button p {color:#fff !important;font-size:0.82rem !important;font-weight:700;}",
+            ".dm-ap-rt {font-weight:700;color:#a32d2d;font-size:0.85rem;}",
+            "[class*='st-key-dmq_'] button {min-height:0 !important;padding:2px 9px !important;background:#fff;}",
+            "[class*='st-key-dmq_'] button p {font-size:0.8rem !important;color:#444c5a;}",
+            "[class*='st-key-dmq_'] .dm-ap-ql {font-size:0.8rem;color:#8a919e;}",
+            "[class*='st-key-dmr_'] textarea {background:#fff !important;min-height:58px !important;height:auto !important;"
+            "field-sizing:content;}",
+            "[class*='st-key-dmr_'] [data-testid='stTextAreaRootElement'] {min-height:0 !important;}",
+            "[class*='st-key-dmr_'] [data-baseweb='textarea'] {border:1.5px solid #a32d2d !important;border-radius:8px;"
+            "background:#fff !important;}"]
+    _ACT = "button[aria-checked='true']"
+    for rid_, v_ in cur_dec.items():
+        g = f"div.st-key-dmc_{rid_}"
+        if v_ is None:                                        # 아직 안 고름: 단추 묶음에 빨간 테두리
+            _css.append(f"{g} button[data-variant='segmented_control'] {{border-color:#e3b3b3 !important;}}")
+        else:
+            bg, fg = {"수락": ("#e3f4ec", "#0f6e46"), "보류": ("#eceff3", "#1f2a44"), "거부": ("#fcebeb", "#a32d2d")}[v_]
+            _css.append(f"{g} {_ACT} {{background:{bg} !important;border-color:{fg} !important;}}"
+                        f"{g} {_ACT} p {{color:{fg} !important;font-weight:800;}}")
+    st.markdown("".join(_css) + "</style>", unsafe_allow_html=True)
+    _help = {"어르신 · 서비스": "확인할 내용이 있으면 돌봄 전에 어르신(보호자)께 미리 전화함 · 시간 바뀜, 준비물, 병원 예약, 집 출입 등",
+             "돌보미": "돌보미에게 미리 전화해 일정·이동·주의할 점을 알리고, 갈 수 있는지 확인함"}
+    from app._contact import contact_popover
+    _src = {q["request_id"]: q for q in _store.requests() if q.get("request_id")}
+    with st.container(key="dm_ap_tbl"):
+        with st.container(key="dm_ap_hd"):
+            hc = st.columns(_W, vertical_alignment="center")
+            for col, t in zip(hc, ["요청", "☏ 어르신 · 서비스", "☏ 돌보미", "시간", "표시", "결정"]):
+                e = " e" if t == "결정" else ""
+                tip = _help.get(t.replace("☏ ", ""))
+                lab = (f"<span class='dm-tip'>☏<span class='bx'>{html.escape(tip)}</span></span>{t[2:]}"
+                       if tip else t)
+                col.markdown(f"<div class='dm-ap-th{e}'>{lab}</div>", unsafe_allow_html=True)
+        for r_ in rows:
+            rid = r_["요청"]
+            c = st.columns(_W, vertical_alignment="center")
+            for col, v in zip([c[0], c[3], c[4]], [f"<b>{html.escape(rid)}</b>", html.escape(r_["시간"]),
+                                                   html.escape(r_["표시"])]):
+                col.markdown(f"<div class='dm-ap-td'>{v}</div>", unsafe_allow_html=True)
+            # 이름 앞 ☏: 누르면 번호(본인·보호자·병원·기관 / 돌보미)와 복사 단추
+            _r0 = r_["_r"]
+            with c[1]:
+                with st.container(key=f"dmn_e_{rid}", horizontal=True, vertical_alignment="center"):
+                    if _r0.get("beneficiary_id"):
+                        _q = _src.get(rid) or {}
+                        _pt = ((_q.get("payload") or {}).get("partner") or "연계 복지관")                             if _q.get("source") == "partner" else None
+                        contact_popover(elder_label(_r0["beneficiary_id"], _enames).split("(")[0], "elder", _r0["beneficiary_id"],
+                                        elder_label(_r0["beneficiary_id"], _enames), key=f"dm_rct_e_{rid}",
+                                        request=_r0, partner=_pt)
+                    st.markdown(f"<span class='dm-ap-td'>· {html.escape(SERVICE_KO.get(_r0.get('service_type'), ''))}"
+                                f"</span>", unsafe_allow_html=True)
+            with c[2]:
+                with st.container(key=f"dmn_w_{rid}", horizontal=True, vertical_alignment="center"):
+                    contact_popover(r_["돌보미"].split("(")[0], "worker", r_["_w"], r_["돌보미"], key=f"dm_rct_w_{rid}_{r_['_w']}")
+            with c[5]:
+                with st.container(key=f"dmc_{rid}", horizontal=True, vertical_alignment="center", gap="small",
+                                  horizontal_alignment="left"):
+                    if _dk(rid) not in _ss and cur_dec[rid]:
+                        _ss[_dk(rid)] = cur_dec[rid]
+                    d_ = st.segmented_control("결정", CHOICES, key=_dk(rid), label_visibility="collapsed")
+                    if not d_:
+                        st.markdown("<span class='dm-ap-need'>입력 필요</span>", unsafe_allow_html=True)
+            if _sk(rid) not in _ss and r_["거부 사유"]:        # 전에 저장해 둔 사유
+                _ss[_sk(rid)] = r_["거부 사유"]
+            if _wk(rid) not in _ss:
+                _ss[_wk(rid)] = _ss.get(_sk(rid), "")
+            saved = None if _ss.get(_ek(rid)) else _ss.get(_sk(rid))
+            if d_ == "거부" and saved:                         # 저장한 사유: 한 줄로 접고 '고치기'
+                with st.container(key=f"dms_{rid}", horizontal=True, vertical_alignment="center", gap="small"):
+                    st.markdown(f"<div class='dm-ap-sv'><span class='tag'>거부 사유</span>"
+                                f"<span class='tx'>{html.escape(saved)}</span><span class='ok'>저장됨</span></div>",
+                                unsafe_allow_html=True)
+                    st.button("고치기", key=f"dm_ap_edit|{rid}", on_click=_edit, args=(rid,))
+            elif d_ == "거부":                                 # 거부한 줄 아래: 자주 쓰는 사유 + 긴 사유 칸 + 저장
+                with st.container(key=f"dmr_{rid}"):
+                    st.markdown(f"<div class='dm-ap-rt'>{html.escape(rid)} 거부 사유</div>", unsafe_allow_html=True)
+                    with st.container(key=f"dmq_{rid}", horizontal=True, vertical_alignment="center", gap="small"):
+                        st.markdown("<span class='dm-ap-ql'>자주 쓰는 사유</span>", unsafe_allow_html=True)
+                        for qi, q in enumerate(QUICK):
+                            st.button(q, key=f"dm_ap_q|{rid}|{qi}", on_click=_quick, args=(rid, q))
+                    st.text_area("거부 사유", key=_wk(rid), label_visibility="collapsed", height="content",
+                                 placeholder="기록을 꼭 남겨주세요.", on_change=_save, args=(rid,))
+                    with st.container(key=f"dmf_{rid}", horizontal=True, vertical_alignment="center"):
+                        st.markdown("<span class='dm-ap-ql'>아직 저장 안 됨</span>", unsafe_allow_html=True)
+                        st.space("stretch")
+                        st.button("사유 저장", key=f"dm_ap_save|{rid}", on_click=_save, args=(rid,))
+            dec[rid] = {"결정": d_ or DECISIONS[0], "거부 사유": (saved or "") if d_ == "거부" else ""}
+    _left = [r_["요청"] for r_ in rows if dec[r_["요청"]]["결정"] == DECISIONS[0]]
+    if _left and len(_left) < len(rows):
+        st.markdown(f"<div class='dm-ap-left'>아직 결정 안 한 {len(_left)}건({', '.join(_left[:5])}"
+                    f"{' 외' if len(_left) > 5 else ''})은 승인 적용해도 그대로 기다림에 남음</div>", unsafe_allow_html=True)
     st.caption("돌보미를 바꾸면 승인할 때 규칙을 다시 검사함 · 수락한 건만 확정됨")
     _arr.__exit__(None, None, None)
 
     if go:
         acc = [r_["요청"] for r_ in rows if dec[r_["요청"]]["결정"] == "수락"]
-        rej = {r_["요청"]: dec[r_["요청"]]["거부 사유"] for r_ in rows if dec[r_["요청"]]["결정"] == "거부"}
+        rej = {r_["요청"]: dec[r_["요청"]]["거부 사유"] for r_ in rows
+               if dec[r_["요청"]]["결정"] == "거부"}
         no_why = [rid for rid, why in rej.items() if not why]
         if no_why:
-            st.error("거부 사유를 적어 주세요: " + ", ".join(no_why))
+            st.error("거부 사유를 적고 '사유 저장'을 눌러 주세요: " + ", ".join(no_why))
         elif not acc and not rej:
-            st.warning("수락하거나 거부한 건이 없음. '결정' 칸을 고르거나 '모두 수락으로 채우기'를 누름")
+            st.warning("수락하거나 거부한 건이 없음. '결정' 칸에서 수락·보류·거부를 골라 주세요")
         else:
             for rid in [x for x in rej if x in manual]:      # 직접 매칭은 아직 저장 전이라 지우기만 한다
                 manual.pop(rid, None)
@@ -963,6 +1142,19 @@ def _tab_approve() -> None:
         a = plan_pending[min(fi or 0, len(plan_pending) - 1)]
         rid = a["request_id"]
         r = req_by_id.get(rid, {})
+        # 연락처(어르신·보호자, 돌보미): 누르면 번호와 복사 단추(2026-12-09 사용자 요청)
+        from app._contact import contact_popover
+        with st.container(key="dm_ap_contact", horizontal=True, vertical_alignment="center"):
+            st.markdown(f"<span style='font-size:0.9rem;color:#5b6475'>{html.escape(rid)} 연락처</span>",
+                        unsafe_allow_html=True)
+            if r.get("beneficiary_id"):
+                _en = elder_label(r["beneficiary_id"], _enames).split("(")[0]
+                _q = next((q for q in _store.requests() if q.get("request_id") == rid), {}) or {}
+                _pt = ((_q.get("payload") or {}).get("partner") or "연계 복지관") if _q.get("source") == "partner" else None
+                contact_popover(f"{_en} 어르신", "elder", r["beneficiary_id"],
+                                elder_label(r["beneficiary_id"], _enames), key=f"dm_ct_e_{rid}", request=r, partner=_pt)
+            contact_popover(f"{worker_label(a['worker_id'], _wnames).split('(')[0]} 돌보미", "worker", a["worker_id"],
+                            worker_label(a["worker_id"], _wnames), key=f"dm_ct_w_{rid}_{a['worker_id']}")
         from app._request_card import CSS as CARD_CSS, card_html, request_fields
         badge = _state_of(a)
         end = next((t["end_min"] for t in d_sel["timelines"] if t.get("request_id") == rid), None) \
@@ -1073,7 +1265,7 @@ def _transit_check() -> None:
             st.caption("도보 경로 서버가 꺼져 있어 도보 시간은 비교하지 못함")
 
 
-# ── 돌보미별 하루 일정(매칭하기 탭) ─────────────────────────────────────────
+# ── 돌보미별 하루 일정(직접매칭 탭) ─────────────────────────────────────────
 # 하루 일정 막대 색은 dataviz 기본 팔레트(범주형 1~4번), 밝은·어두운 화면 모두 검사했다.
 def _is_dark() -> bool:
     try:
@@ -1373,5 +1565,5 @@ def _tab_unassigned() -> None:
 
 
 with st.container(border=True, key="dm_tab_body"):
-    {"매칭 결과": _tab_results, "매칭하기": _tab_match, "승인하기": _tab_approve,
+    {"자동 매칭 결과": _tab_results, "직접매칭": _tab_match, "확인·승인하기": _tab_approve,
      "매칭 불가 처리": _tab_unassigned}[tab]()

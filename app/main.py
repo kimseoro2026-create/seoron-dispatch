@@ -2,7 +2,7 @@
 
 Streamlit Cloud 의 Main file 은 이 파일(app/main.py)이다. 메뉴는 네 묶음이다.
   오늘 운영   오늘의 현황(status_board) · 돌봄 요청(request_intake: 요청 목록 + 양식 + 메모 + CSV)
-              · 매칭/돌봄·배정(day_compare) · 취소·지연 대응(events)
+              · 돌봄·배정 승인(day_compare) · 취소·지연 대응(events)
   인력        인력·근무(people: workers + worker_schedule) · 지원자 리스트(applicants)
   효과·리포트 효과 요약(effect_summary) · 부족 자원·비용(shortage_report) · 실험실(lab)
   설정        데이터 연결·출처(sources)
@@ -56,11 +56,14 @@ if _demo.enabled() and not st.session_state.get("_demo_ready"):
 menu = {
     "오늘 운영": [
         ("status_board.py", "오늘의 현황", ":material/home:", {"default": True}),
-        ("request_intake.py", "돌봄 요청", ":material/inbox:", {}),
-        ("day_compare.py", "매칭/돌봄·배정", ":material/event_available:", {}),
+        ("care_progress.py", "돌봄 진행", ":material/schedule:", {}),
+        ("request_intake.py", "돌봄 요청·접수", ":material/inbox:", {}),
+        ("day_compare.py", "돌봄·배정 승인", ":material/event_available:", {}),
         ("events.py", "취소·지연 대응", ":material/sync_problem:", {}),
+        ("activity_log.py", "처리 기록", ":material/receipt_long:", {}),
         ("my_activity.py", "내 활동 기록", ":material/history:", {"visibility": "hidden"}),   # 왼쪽 위 이름을 눌러 연다
     ],
+    "어르신": [("elders.py", "어르신 명단", ":material/elderly:", {})],
     "인력": [("people.py", "인력·근무", ":material/group:", {}),
              ("applicants.py", "지원자 리스트", ":material/person_add:", {})],
     "효과·리포트": [
@@ -131,7 +134,7 @@ def _live_popups() -> None:
                             + (f" · 남은 알림 {len(reqs) - 1}건" if len(reqs) > 1 else "") + "</div>"
                             + item_html(r, elder_names(store)), unsafe_allow_html=True)
                 x, y = st.columns([1.3, 1], vertical_alignment="center", gap="small")
-                go = _page_of("돌봄 요청")
+                go = _page_of("돌봄 요청·접수")
                 if go is not None and x.button("돌봄 요청으로", key="pp_go", width="stretch"):
                     seen_r.add(r["request_id"])
                     st.session_state["req_list_goto"] = {"route": "자동"}     # 요청 목록에서 자동 접수만 보이게
@@ -196,6 +199,10 @@ st.markdown("<style>"
     ".st-key-org_bottom {position:fixed;bottom:56px;width:auto !important;z-index:5;}"
     "[data-testid='stSidebar'][data-collapsed='true'] .st-key-org_bottom {display:none;}"
     ".st-key-acct_top {position:absolute;top:44px;left:16px;right:16px;width:auto !important;z-index:5;gap:0;container-type:inline-size;padding-bottom:52px;}"
+    # 계정 카드와 '오늘 운영' 사이에 메뉴 아래 선과 같은 줄(2026-12-09 사용자 요청)
+    # 메뉴 묶음 사이 줄: '오늘 운영' 다음 묶음(어르신) 위에 계정 칸 아래와 같은 줄(2026-12-09 사용자 요청)
+    "[data-testid='stSidebarNavItems'] > div:nth-child(2) {border-top:1px solid rgb(52,68,106) !important;margin-top:10px !important;padding-top:6px !important;}"
+    ".st-key-acct_top::after {content:'';position:absolute;left:-6px;right:-6px;bottom:17px;border-top:1px solid rgb(52,68,106);}"
     ".st-key-acct_top .element-container:has(iframe), .st-key-acct_top [data-testid='stElementContainer']:has(iframe) {display:none;}"
     "[data-testid='stSidebarContent']:has(.st-key-acct_card) [data-testid='stSidebarNav'] {margin-top:72px;}"
     ".so-org {display:flex;align-items:center;gap:9px;margin:0 0 0 2px;}"
@@ -279,10 +286,10 @@ st.markdown(
     ".st-key-partner_pop button {height:2.1rem;min-height:2.1rem !important;padding:0 8px !important;margin:0 !important;}"
     ".st-key-partner_pop [data-testid='stHorizontalBlock'] {margin:0 !important;}"
     ".st-key-partner_pop button p {font-size:0.8rem !important;white-space:nowrap;}"
-    "[data-testid='stMainBlockContainer'] h1 {padding-top:0.25rem;display:flex;align-items:center;justify-content:space-between;"
+    "[data-testid='stMainBlockContainer'] h1 {padding-top:0.25rem;display:flex;align-items:center;justify-content:flex-start;"
     "gap:12px;flex-wrap:wrap;}"
     f"[data-testid='stMainBlockContainer'] h1::after {{content:'{ORG_NAME}';font-size:1.08rem;font-weight:700;"
-    "color:#1f2937;white-space:nowrap;letter-spacing:0;margin-right:1.5rem;}"     # 오른쪽 끝에서 조금 띄움
+    "color:#1f2937;white-space:nowrap;letter-spacing:0;margin-right:1.5rem;margin-left:auto;}"     # 오른쪽 끝에서 조금 띄움
     # 제목 줄(화면 이름 + 기관 이름)은 스크롤해도 맨 위에 고정한다(2026-12-08 사용자 요청).
     # 위쪽 60px 은 Streamlit 머리줄(왼쪽 바 다시 열기 단추 자리)이라 그 바로 아래에 붙인다.
     "[data-testid='stMainBlockContainer'] > [data-testid='stVerticalBlock'] > [data-testid='stElementContainer']:has(h1)"

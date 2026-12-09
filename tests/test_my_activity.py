@@ -53,6 +53,6 @@ def test_without_login_name_box_stays(_temp_store):
     day = AppTest.from_file(str(ROOT / "app" / "day_compare.py"), default_timeout=180)
     day.run()
     day.selectbox(key="dc_date").set_value(DATE).run()
-    day.session_state["dm_tab"] = "승인하기"          # 승인자 칸은 '승인하기' 탭에 있다
+    day.session_state["dm_tab"] = "확인·승인하기"          # 승인자 칸은 '승인하기' 탭에 있다
     day.run()
     assert any(t.placeholder == "승인자 이름" for t in day.text_input)
