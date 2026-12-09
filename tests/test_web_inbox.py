@@ -111,7 +111,8 @@ def _need_data():
 
 def _walk_to_confirm(at):
     """신청 페이지를 질문 하나씩 넘겨 마지막 동의 화면까지 간다(순서는 구글 폼과 같음)."""
-    at.button(key="start").click().run()
+    at.checkbox(key="w_start").check().run()                  # 첫 화면: 확인 체크하면 바로 다음
+    assert at.session_state["ap_step"] == 0
     assert at.button(key="next").disabled                     # 모집공고 8가지를 다 체크하기 전에는 다음이 꺼져 있다
     for i in range(len(wi.NOTICE_ITEMS) - 1):
         at.checkbox(key=f"w_nt_{i}").check().run()
@@ -133,10 +134,22 @@ def _walk_to_confirm(at):
     assert at.session_state["ap_step"] == 3                   # 번호 형식이 틀리면 넘어가지 않는다
     at.text_input(key="w_phone").input("01000000002")
     at.button[-1].click().run()
+    at.pills(key="w_east").set_value(["전체"]).run()          # '전체' → 동부권 9개 모두
+    assert at.pills(key="w_east").value == ["전체", *wi.AREA_EAST]
+    at.pills(key="w_east").set_value([]).run()                # '전체'를 다시 누르면 모두 풀림
+    assert at.pills(key="w_east").value == []
     at.pills(key="w_east").set_value(["동탄5동"]).run()
-    at.pills(key="w_north").set_value(["봉담읍"]).run()
+    at.pills(key="w_north").set_value(list(wi.AREA_NORTH[:-1])).run()
+    assert "전체" not in at.pills(key="w_north").value
+    at.pills(key="w_north").set_value(list(wi.AREA_NORTH)).run()   # 하나씩 다 고르면 '전체'도 켜짐
+    assert at.pills(key="w_north").value[0] == "전체"
+    at.pills(key="w_north").set_value(["전체", "봉담읍"]).run()   # 다 고른 데서 나머지를 빼면 전체도 꺼짐
+    assert at.pills(key="w_north").value == ["봉담읍"]
     at.button(key="next").click().run()
-    at.pills(key="w_days").set_value(["월", "수"]).run()
+    at.pills(key="w_days").set_value(["전체"]).run()
+    assert at.pills(key="w_days").value == ["전체", *wi.DAY_OPTIONS]
+    at.pills(key="w_days").set_value(["전체", "월", "수"]).run()   # 다 고른 상태에서 화·목·금을 빼면 전체도 꺼짐
+    assert at.pills(key="w_days").value == ["월", "수"]
     at.button(key="next").click().run()
     at.pills(key="w_slot_월").set_value("오후").run()          # 요일마다 시간을 따로 고른다
     at.button(key="next").click().run()
