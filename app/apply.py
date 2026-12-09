@@ -26,7 +26,8 @@ from intake import web_inbox as wi
 from intake.applicants import normalize_phone
 from planner import work_rules as wr
 
-st.set_page_config(page_title="돌봄인력 지원 · 서로ON", page_icon=":material/volunteer_activism:", layout="centered")
+st.set_page_config(page_title="돌봄인력 지원 · 서로ON", page_icon=str(Path(__file__).resolve().parent / "assets" / "favicon.png"),
+                   layout="centered")
 
 BLUE = "#2a78d6"
 st.markdown(f"""<style>

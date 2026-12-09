@@ -1,0 +1,11 @@
+# 심사용 서버: 검색 엔진에는 나오지 않게 하고, 링크 미리보기 봇(카카오톡·페이스북·X·슬랙 등)만 읽게 한다.
+User-agent: kakaotalk-scrap
+User-agent: facebookexternalhit
+User-agent: Twitterbot
+User-agent: Slackbot-LinkExpanding
+User-agent: Discordbot
+User-agent: TelegramBot
+Allow: /
+
+User-agent: *
+Disallow: /

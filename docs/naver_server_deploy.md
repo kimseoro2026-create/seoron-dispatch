@@ -202,3 +202,74 @@ Caddyfile은 `handle /apply*`를 본 앱보다 **앞에** 둡니다.
 - 수신함 `data/store/web_applications.db`는 git 밖이라 `git pull`이 멈추지 않습니다.
 - 예비 링크(Streamlit Cloud)에는 신청 페이지를 두지 않습니다. 다시 켜질 때 파일이 지워져 신청이 사라집니다.
 - 끝나면 `systemctl disable --now seoron-apply` 하고 수신함 파일을 지웁니다.
+
+## 9. 탭 아이콘·링크 미리보기 (2026-12-09)
+
+- **탭 아이콘·탭 제목**은 앱 코드에 들어 있습니다(`git pull` + 재시작만 하면 됨). 탭 제목은 `오늘의 현황 · 서로ON`, 신청 페이지는 `돌봄인력 지원 · 서로ON`.
+- **링크 미리보기(카카오톡 공유 카드)**는 서버 설정이 필요합니다. Streamlit은 화면을 자바스크립트로 그려서, 카카오톡 미리보기 봇은 앱이 넣는 설정을 읽지 못합니다. 그래서 Caddy가 **미리보기 봇에게만** `web/og/*.html`(제목·설명·그림만 있는 작은 페이지)을 줍니다. 사람에게는 앱이 그대로 열립니다.
+- 그림·아이콘 파일은 저장소 `web/` 폴더에 있습니다. Caddy는 `/root` 아래를 읽을 수 없어서 `/srv/seoron-web`으로 복사합니다.
+
+```bash
+cd /root/seoron-dispatch && git pull
+SITE=https://<공인IP의 점을 -로>.sslip.io          # 예: https://1-2-3-4.sslip.io (끝에 / 없이)
+mkdir -p /srv/seoron-web && cp -r web/. /srv/seoron-web/
+sed -i "s#__SITE__#$SITE#g" /srv/seoron-web/og/*.html
+chmod -R a+rX /srv/seoron-web
+systemctl restart seoron seoron-apply
+```
+
+Caddyfile 전체(8절의 /apply 포함). `route` 안은 적힌 순서대로 봅니다.
+
+```
+<공인IP의 점을 -로>.sslip.io {
+    header X-Robots-Tag "noindex, nofollow"
+
+    @preview_bot header_regexp User-Agent (?i)(kakaotalk-scrap|facebookexternalhit|twitterbot|slackbot|discordbot|telegrambot|linkedinbot|whatsapp)
+    @static path /og/* /favicon.ico /apple-touch-icon.png /apple-touch-icon-precomposed.png /icon-512.png /robots.txt
+    @bot_apply {
+        header_regexp User-Agent (?i)(kakaotalk-scrap|facebookexternalhit|twitterbot|slackbot|discordbot|telegrambot|linkedinbot|whatsapp)
+        path /apply*
+    }
+
+    route {
+        handle @static {
+            root * /srv/seoron-web
+            rewrite /apple-touch-icon-precomposed.png /apple-touch-icon.png
+            file_server
+        }
+        handle @bot_apply {
+            root * /srv/seoron-web
+            rewrite * /og/apply.html
+            file_server
+        }
+        handle @preview_bot {
+            root * /srv/seoron-web
+            rewrite * /og/main.html
+            file_server
+        }
+        handle /apply* {
+            reverse_proxy 127.0.0.1:8502
+        }
+        handle {
+            reverse_proxy 127.0.0.1:8501
+        }
+    }
+}
+```
+
+```bash
+caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile && systemctl reload caddy
+```
+
+**점검**
+
+```bash
+curl -s -A "kakaotalk-scrap/1.0" $SITE/apply | grep og:          # og:title "돌봄인력 지원서 · 서로ON" 등이 보이면 됨
+curl -s -A "kakaotalk-scrap/1.0" $SITE/ | grep og:title           # "서로ON 돌봄배정"
+curl -sI $SITE/og/apply.png | head -1                             # HTTP/2 200
+curl -s $SITE/ | grep -c og:title                                 # 0 (사람에게는 앱 그대로)
+```
+
+- 카카오톡은 미리보기를 한동안 저장해 둡니다. 설정 전에 링크를 한 번 보냈다면, 카카오 디벨로퍼스의 **공유 디버거**(developers.kakao.com/tool/debugger/sharing)에서 주소를 넣고 "캐시 초기화"를 누릅니다(카카오 계정 로그인 필요).
+- `X-Robots-Tag`와 `robots.txt`는 검색 엔진에 이 서버가 나오지 않게 합니다. 미리보기 봇은 `robots.txt`에서 따로 허용합니다.
+- 코드를 다시 받은 뒤 `web/`의 그림을 바꿨다면 위의 `cp`·`sed` 두 줄만 다시 합니다.
