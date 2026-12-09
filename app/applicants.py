@@ -1,6 +1,7 @@
 """지원자 리스트 (2026-12-03, 화면 정리 2026-12-07) — 퇴원환자 단기집중 서비스 돌봄 인력 지원자를 관리한다.
 
 흐름: 지원자가 구글 폼 제출 → 구글 시트 자동 불러오기(화면이 열려 있는 동안 1분마다) 또는 CSV 올리기·예시 응답 → '대기'
+      (2026-12-09) 웹 신청 페이지(app/apply.py)로 낸 지원서도 수신함(intake/web_inbox.py)에서 같은 방식으로 불러온다.
       → 복지사가 자격증(또는 경력)을 직접 확인 → 승인하면 인력·근무의 인력 목록에 등록(다음 계산부터 배정 후보).
 AI 는 자격을 판정하지 않는다. 승인 전에는 배정에 쓰지 않는다. 출발 위치는 고른 동의 중심(대략 위치)이다.
 
@@ -26,6 +27,7 @@ from app._auth import current_user
 from app._ui import info_strip, no_strike, page_css, stat_cards
 from intake.applicants import (QUALS, SLOT_KO, WEEKDAY_KO, mask_phone, parse_csv, parse_rows,
                                worker_profile)
+from intake import web_inbox
 from intake.import_csv import file_hash
 from planner import work_rules as wr
 from store import Store
@@ -37,6 +39,7 @@ STATUS_ORDER = ["대기", "보류", "승인", "반려"]
 STATUS_DOT = {"대기": "🟡", "보류": "⚪", "승인": "🟢", "반려": "🔴"}
 STATUS_BADGE = {"대기": "orange", "보류": "gray", "승인": "green", "반려": "red"}
 AUTO_ACTOR = "자동(구글 시트)"   # 자동 불러오기 기록의 처리자. 승인은 자동으로 하지 않는다.
+WEB_ACTOR = "자동(웹 신청서)"
 AUTO_EVERY_SEC = 60              # 화면이 열려 있는 동안 시트를 다시 읽는 간격
 READ_TTL_SEC = 20                # 화면을 누를 때마다 시트를 다시 읽지 않도록 잠깐 기억
 SRC_CSV, SRC_SAMPLE = "CSV 파일", "예시 응답"
@@ -74,6 +77,21 @@ def _short_days(ds: list[int]) -> str:
 
 def _slot(s: str) -> str:
     return SLOT_KO.get(s, s)
+
+
+def _week(a: dict) -> dict[int, str]:
+    """요일별 시간(웹 신청서, 2026-12-09)이 있으면 그대로, 없으면 고른 요일마다 같은 시간."""
+    ws = a.get("week_slots") or {}
+    return {int(d): v for d, v in ws.items()} if ws else {d: a["time_slot"] for d in a["weekdays"]}
+
+
+def _avail(a: dict, long: bool = False) -> str:
+    """근무 가능 글: 요일마다 시간이 같으면 '월~금 오전', 다르면 '월 오전 · 수 종일'."""
+    week = _week(a)
+    if len(set(week.values())) <= 1:
+        return (f"{_days(a['weekdays'])} · {_slot(a['time_slot'])}" if long
+                else f"{_short_days(a['weekdays'])} {a['time_slot']}")
+    return " · ".join(f"{WEEKDAY_KO[d]} {_slot(v) if long else v}" for d, v in sorted(week.items()))
 
 
 def _quals(qs: list[str]) -> str:
@@ -153,32 +171,64 @@ def _sheet_panel() -> None:
               help=f"시트 '{out['tab']}' 응답 {out['rows']}줄. 이 화면이 열려 있으면 {AUTO_EVERY_SEC}초마다 확인합니다. "
                    f"승인은 자동으로 하지 않습니다. 시트 공유 대상: {service_email(cfg) or '서비스 계정'}"
                    + (f" · 같은 연락처로 여러 번 낸 응답 {res['duplicates']}줄은 마지막 것만 씀" if res.get("duplicates") else ""))
+    _after_sync(out, "구글 시트", "ap_sync_sig", "시트 줄")
+
+
+def _after_sync(out: dict, label: str, sig_key: str, line_label: str) -> None:
+    """불러온 뒤: 확인이 필요한 응답을 보여 주고, 새로 들어온 사람이 있으면 화면 전체를 한 번 다시 그린다."""
+    res = out["result"]
     if out["bad"]:
-        st.warning(f"확인이 필요한 응답 {len(out['bad'])}줄은 목록에 넣지 않았습니다.")
+        st.warning(f"{label}: 확인이 필요한 응답 {len(out['bad'])}줄은 목록에 넣지 않았습니다.")
         with st.expander("어떤 응답인지 보기"):
-            st.dataframe(pd.DataFrame([{"시트 줄": b.line, "내용": " / ".join(b.errors)} for b in out["bad"]]),
+            st.dataframe(pd.DataFrame([{line_label: b.line, "내용": " / ".join(b.errors)} for b in out["bad"]]),
                          hide_index=True, width="stretch")
     # 바뀐 것이 있을 때만, 그리고 같은 결과로는 한 번만 화면 전체를 다시 그린다(다시 그리기가 되풀이되지 않게).
     sig = (out["tab"], out["rows"], tuple(res["new_ids"]), res["new"], res["updated"])
-    if (res["new"] or res["updated"]) and st.session_state.get("ap_sync_sig") != sig:
-        st.session_state["ap_sync_sig"] = sig
-        st.session_state["ap_flash"] = (f"구글 시트에서 새 지원자 {res['new']}명이 들어왔습니다"
+    if (res["new"] or res["updated"]) and st.session_state.get(sig_key) != sig:
+        st.session_state[sig_key] = sig
+        st.session_state["ap_flash"] = (f"{label}에서 새 지원자 {res['new']}명이 들어왔습니다"
                                         + (f" (내용 갱신 {res['updated']}명)" if res["updated"] else "") + ".")
         st.rerun()                     # 목록·숫자 카드까지 새로 그린다
+
+
+# ── 웹 신청서 수신함 자동 불러오기 (2026-12-09) ───────────────────────────
+def sync_web() -> dict:
+    """웹 신청 페이지(app/apply.py)가 쌓은 수신함을 읽어 바른 행을 '대기'로 넣는다. 구글 시트와 같은 규칙."""
+    parsed_ = web_inbox.read_parsed(DONGS)
+    ok_ = [r.data for r in parsed_.rows if r.data]
+    res = (store.import_applicants(ok_, actor=WEB_ACTOR, source=web_inbox.SOURCE) if ok_
+           else {"new": 0, "updated": 0, "unchanged": 0, "decided": 0, "duplicates": 0, "new_ids": []})
+    return {"result": res, "rows": len(parsed_.rows), "bad": [r for r in parsed_.rows if r.errors],
+            "tab": web_inbox.SOURCE, "at": time.strftime("%H:%M", time.localtime())}
+
+
+def _web_panel() -> None:
+    out = sync_web()
+    res = out["result"]
+    st.caption(f":green[●] 웹 신청서 연동 · 마지막 확인 {out['at']}",
+               help=f"웹 신청 페이지로 받은 지원서 {out['rows']}건. 이 화면이 열려 있으면 {AUTO_EVERY_SEC}초마다 확인합니다. "
+                    "승인은 자동으로 하지 않습니다."
+                    + (f" · 같은 연락처로 여러 번 낸 신청 {res['duplicates']}건은 마지막 것만 씀" if res.get("duplicates") else ""))
+    _after_sync(out, web_inbox.SOURCE, "ap_web_sig", "신청 번호")
 
 
 # ── 응답 불러오기 한 줄 ──────────────────────────────────────────────────
 # 처리자 칸은 두지 않는다(12/7, 복지관에서 접속해 쓰므로). 기록에는 로그인 아이디, 없으면 '복지관'을 남긴다.
 who = current_user() or "복지관"
 bar_sync, bar_imp = st.columns([5, 1.2], vertical_alignment="center")
+has_web = web_inbox.inbox_path().exists()     # 웹 신청 페이지를 띄운 서버에서만 수신함 파일이 생긴다
 with bar_sync:
+    every = AUTO_EVERY_SEC if st.session_state.get("ap_auto", True) else None
+    if has_web:
+        st.fragment(_web_panel, run_every=every)()
     if cfg:
-        st.fragment(_sheet_panel, run_every=AUTO_EVERY_SEC if st.session_state.get("ap_auto", True) else None)()
+        st.fragment(_sheet_panel, run_every=every)()
 
 with bar_imp.popover("응답 불러오기", icon=":material/download:", width="stretch"):
-    if cfg:
-        st.toggle("구글 시트 자동 불러오기", value=True, key="ap_auto",
-                  help=f"켜 두면 이 화면이 열려 있는 동안 {AUTO_EVERY_SEC}초마다 시트를 확인합니다.")
+    if cfg or has_web:
+        st.toggle("자동 불러오기", value=True, key="ap_auto",
+                  help=f"켜 두면 이 화면이 열려 있는 동안 {AUTO_EVERY_SEC}초마다 "
+                       + " · ".join(x for x, on in (("웹 신청서", has_web), ("구글 시트", cfg)) if on) + "를 확인합니다.")
     src = st.radio("가져올 곳", [SRC_CSV, SRC_SAMPLE], horizontal=True, key="ap_src",
                    help="구글 폼의 '응답 → CSV 다운로드' 파일을 올리거나, 예시 응답으로 화면을 확인할 수 있습니다. "
                         "구글 시트 연결 방법은 docs/applicant_form_guide.md 를 봐 주세요.")
@@ -241,7 +291,7 @@ ev = st.dataframe(pd.DataFrame([{
     "상태": f"{STATUS_DOT[a['status']]} {a['status']}" + (f" · {a['worker_id']}" if a.get("worker_id") else ""),
     "자격": _quals_short(a["quals"]),
     "활동 지역": _area(a),
-    "근무 가능": f"{_short_days(a['weekdays'])} {a['time_slot']}",
+    "근무 가능": _avail(a),
     "제출": _date(a.get("submitted_at")),
 } for a in shown]), hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row",
     key="ap_table")
@@ -261,7 +311,7 @@ with st.container(border=True, key="ap_card"):
                 + (f" :gray-badge[{a['worker_id']}]" if a.get("worker_id") else ""))
     h2.caption(f"{aid} · 제출 {_date(a.get('submitted_at'))}")
     info_strip([("연락처", a["phone"]), ("자격(본인 선택)", _quals(a["quals"])), ("활동 지역", _area(a)),
-                ("근무 가능", f"{_days(a['weekdays'])} · {_slot(a['time_slot'])}")])
+                ("근무 가능", _avail(a, long=True))])
     if not a.get("consent"):
         st.markdown(":red-badge[개인정보 동의 없음]")
 
@@ -290,13 +340,14 @@ with st.container(border=True, key="ap_card"):
         if not a.get("dongs") and not a.get("anywhere"):
             st.markdown(":orange-badge[활동 지역이 권역과 맞지 않음 · 출발 위치를 골라 주세요]")
         # 요일·시간은 지원자가 폼에 적은 근무가능요일·시간으로 미리 채운다. 면접에서 바뀐 것만 고치면 된다.
-        st.markdown(no_strike(f"**근무 요일·시간** &nbsp; :blue-badge[지원서: {_short_days(a['weekdays'])} · {_slot(a['time_slot'])}]"),
+        st.markdown(no_strike(f"**근무 요일·시간** &nbsp; :blue-badge[지원서: {_avail(a, long=True)}]"),
                     help="지원자가 구글 폼에 적은 근무가능요일·시간으로 채워 두었습니다. 면접에서 바뀐 것만 고쳐 주세요.")
         day_cols = st.columns(5)
+        asked = _week(a)                                   # 지원서에 적은 요일별 시간
         week = {}
         for d in range(5):
             opts = ["쉼", *wr.SLOT_ORDER]
-            dflt = a["time_slot"] if d in a["weekdays"] and a["time_slot"] in opts else "쉼"
+            dflt = asked[d] if asked.get(d) in opts else "쉼"
             v = day_cols[d].selectbox(WEEKDAY_KO[d], opts, index=opts.index(dflt), key=f"ap_wk_{aid}_{d}")
             if v != "쉼":
                 week[d] = v
