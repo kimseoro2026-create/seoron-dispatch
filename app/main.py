@@ -76,7 +76,8 @@ menu = {
     "설정": [("sources.py", "데이터 연결·출처", ":material/cable:", {})],
 }
 # 2026-12-07 화면 개편: 왼쪽 메뉴에는 '오늘 운영'·'인력'만 둔다. 아래 묶음은 화면 파일은 그대로 두고 메뉴에서만 뺀다.
-MENU_OFF = ("효과·리포트", "설정")
+# 2026-12-09 사용자 결정: '어르신' 묶음(어르신 명단)도 보이는 정보가 많아 일단 메뉴에서 뺀다(파일·테스트는 남김).
+MENU_OFF = ("어르신", "효과·리포트", "설정")
 pages = {g: [_page(f, t, i, **kw) for f, t, i, kw in items if f not in hidden]
          for g, items in menu.items() if g not in MENU_OFF and any(f not in hidden for f, *_ in items)}
 nav = st.navigation(pages, expanded=True)     # 메뉴를 늘 모두 펼쳐 둔다(접힌 묶음 없음)
