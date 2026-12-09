@@ -23,7 +23,9 @@ import html
 import streamlit as st
 import streamlit.components.v1 as components
 
-st.set_page_config(page_title="서로ON 돌봄배정 AI", layout="wide")
+# 탭 아이콘 = 서로ON 로고(app/assets/favicon.png). 탭 제목은 아래 nav.run() 앞에서 "화면 이름 · 서로ON" 으로 바꾼다.
+FAVICON = str(Path(__file__).resolve().parent / "assets" / "favicon.png")
+st.set_page_config(page_title="서로ON 돌봄배정", page_icon=FAVICON, layout="wide")
 
 # 배포 서버가 push 전의 planner·intake 모듈을 붙잡고 있으면 다시 읽는다(app/_fresh.py 참고)
 from app._fresh import reload_stale  # noqa: E402
@@ -298,4 +300,5 @@ st.markdown(
     unsafe_allow_html=True,
 )
 _live_popups()
+st.set_page_config(page_title=f"{nav.title} · 서로ON", page_icon=FAVICON)   # 탭: 예) 오늘의 현황 · 서로ON
 nav.run()
