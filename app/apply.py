@@ -21,6 +21,7 @@ if str(ROOT) not in sys.path:
 
 import pandas as pd
 import streamlit as st
+import streamlit.components.v1 as components
 
 from intake import web_inbox as wi
 from intake.applicants import normalize_phone
@@ -76,6 +77,7 @@ st.markdown(f"""<style>
   display:flex; align-items:center; justify-content:center; margin:0 auto 22px;}}
 .ap-foot {{font-size:.75rem; color:#b0b8c1; text-align:center; margin-top:26px;}}
 /* 입력 칸·선택 단추를 손가락으로 누르기 좋게 크게 */
+[data-testid="InputInstructions"] {{display:none;}}   /* 입력 칸 안 "Press Enter…" 글자 숨김 */
 [data-testid="stTextInput"] input {{font-size:1.15rem; padding:14px 14px; background:#fff;}}
 [data-testid="stTextInput"] > div > div {{border-radius:12px; background:#fff; border:1.5px solid #d1d6db;}}
 [data-testid="stTextInput"] > div > div:focus-within {{border-color:{BLUE};}}
@@ -125,6 +127,37 @@ ap = ss.setdefault("ap", {})
 def go(step: int) -> None:
     ss["ap_step"] = step
     ss.pop("ap_err", None)
+    if step == -1:
+        ss.pop("w_start", None)
+
+
+ALL = "전체"
+
+
+def all_pills(label: str, options: list[str], key: str, default: list[str]) -> list[str]:
+    """여러 개 고르는 단추 맨 앞에 '전체'를 둔다. '전체'를 누르면 모두 고르고, 다시 누르면 모두 푼다.
+    하나씩 다 고르면 '전체'도 저절로 켜지고, 하나라도 빼면 꺼진다. 돌려주는 값에 '전체'는 없다."""
+    prev_key = f"{key}__prev"
+
+    def _sync() -> None:
+        cur, prev = ss.get(key) or [], ss.get(prev_key) or []
+        if ALL in cur and ALL not in prev:
+            new = [ALL, *options]
+        elif ALL in prev and ALL not in cur:
+            new = []
+        else:
+            picked = [x for x in options if x in cur]
+            new = ([ALL] if len(picked) == len(options) else []) + picked
+        ss[key] = new
+
+    kw = {}
+    if key not in ss:
+        d = [x for x in options if x in default]
+        kw["default"] = ([ALL] if d and len(d) == len(options) else []) + d
+    v = st.pills(label, [ALL, *options], selection_mode="multi", key=key, on_change=_sync,
+                 label_visibility="collapsed", **kw)
+    ss[prev_key] = list(v or [])
+    return [x for x in (v or []) if x != ALL]
 
 
 def header(i: int, q: str, sub: str = "") -> None:
@@ -212,11 +245,12 @@ if step == -1:
         f"<div class='ap-org'>{html.escape(wi.FORM_INTRO[0])}</div>"
         f"<div class='ap-box'><div class='t'>모집 안내</div>{html.escape(wi.FORM_INTRO[1])}</div>"
         f"<div class='ap-box warn'><div class='t'>인력풀 등록은 채용이 아니에요</div>{html.escape(wi.FORM_INTRO[2])}</div>"
-        f"<div class='ap-sub' style='margin-top:6px'>{html.escape(wi.FORM_INTRO[3])}</div>",
+        f"<div class='ap-sub' style='margin:6px 0 0'>{html.escape(wi.FORM_INTRO[3])}</div>",
         unsafe_allow_html=True)
-    if st.button("지원 시작하기", key="start", type="primary", width="stretch"):
-        go(0)
-        st.rerun()
+    st.markdown("<div class='ap-sub' style='margin:14px 0 8px'>내용을 확인 하셨다면, 체크해 주세요. "
+                "체크하면 다음으로 넘어가요.</div>", unsafe_allow_html=True)
+    with st.container(key="nt_start"):
+        st.checkbox("모집 안내를 확인했어요", key="w_start", on_change=lambda: go(0) if ss.get("w_start") else None)
     st.markdown("<div class='ap-foot'>서로ON · 시연용 페이지예요. 실제 개인정보를 넣지 마세요.</div>",
                 unsafe_allow_html=True)
 
@@ -245,20 +279,31 @@ elif step == 2:
     text_step(2, "name", "성함을 알려 주세요", "", "성함", _check_name, 30)
 
 elif step == 3:
-    text_step(3, "phone", "전화번호를 알려 주세요", "", "010-0000-0000", _check_phone, 20)
+    text_step(3, "phone", "전화번호를 알려 주세요", "숫자만 누르면 '-'는 저절로 들어가요.", "010-0000-0000", _check_phone, 13)
+    # 입력 칸에 숫자를 칠 때마다 010-1234-5678 꼴로 바꾼다. 휴대폰에서는 숫자 자판이 뜬다.
+    # (Streamlit 입력 칸은 React 가 값을 들고 있어서, 값을 바꾼 뒤 input 이벤트를 다시 보내야 제출 값에도 반영된다.)
+    components.html("""<script>(function(){
+const w=window.parent, document=w.document, HTMLInputElement=w.HTMLInputElement, Event=w.Event;
+function fmt(v){const n=v.replace(/\\D/g,'').slice(0,11);
+  if(n.length<4)return n; if(n.length<8)return n.slice(0,3)+'-'+n.slice(3);
+  return n.slice(0,3)+'-'+n.slice(3,n.length-4)+'-'+n.slice(-4);}
+const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;
+function apply(el){const f=fmt(el.value); if(f!==el.value){set.call(el,f); el.dispatchEvent(new Event('input',{bubbles:true}));}}
+setInterval(function(){const el=document.querySelector('.st-key-w_phone input'); if(!el||el.dataset.hy)return;
+  el.dataset.hy='1'; el.setAttribute('inputmode','numeric'); el.setAttribute('autocomplete','tel');
+  el.addEventListener('input',function(){apply(el);}); apply(el);},200);
+})();</script>""", height=0)   # main.py 와 같은 방식(바깥 화면에 심는다)
 
 # ── 5. 활동가능지역: 근무지역(북부권·동부권)에서 고르기 ─────────────────
 elif step == 4:
-    header(4, "어디에서<br>활동할 수 있나요?", "행정동을 모두 골라 주세요. 상관없으면 '상관없음'.")
+    header(4, "어디에서<br>활동할 수 있나요?", "행정동을 모두 골라 주세요. '전체'를 누르면 한 번에 골라져요.")
     prev = ap.get("area") or []
     any_ = st.pills("상관없음", [ANYWHERE], selection_mode="multi", default=[x for x in prev if x == ANYWHERE],
                     key="w_any", label_visibility="collapsed")
     st.markdown("<div class='ap-group'>동부권</div>", unsafe_allow_html=True)
-    east = st.pills("동부권", wi.AREA_EAST, selection_mode="multi", default=[x for x in prev if x in wi.AREA_EAST],
-                    key="w_east", label_visibility="collapsed")
+    east = all_pills("동부권", wi.AREA_EAST, "w_east", prev)
     st.markdown("<div class='ap-group'>북부권</div>", unsafe_allow_html=True)
-    north = st.pills("북부권", wi.AREA_NORTH, selection_mode="multi", default=[x for x in prev if x in wi.AREA_NORTH],
-                     key="w_north", label_visibility="collapsed")
+    north = all_pills("북부권", wi.AREA_NORTH, "w_north", prev)
     st.markdown("<div style='height:18px'></div>", unsafe_allow_html=True)
     error_line()
     if next_button():
@@ -271,7 +316,17 @@ elif step == 4:
         st.rerun()
 
 elif step == 5:
-    choice_step(5, "days", "근무가능요일을<br>모두 골라 주세요", "", list(wi.DAY_OPTIONS), True, "하루 이상 골라 주세요")
+    header(5, "근무가능요일을<br>모두 골라 주세요", "평일 모두 되면 '전체'를 눌러 주세요.")
+    v = all_pills("근무가능요일", list(wi.DAY_OPTIONS), "w_days", ap.get("days") or [])
+    st.markdown("<div style='height:18px'></div>", unsafe_allow_html=True)
+    error_line()
+    if next_button():
+        if not v:
+            ss["ap_err"] = "하루 이상 골라 주세요"
+        else:
+            ap["days"] = v
+            go(6)
+        st.rerun()
 
 elif step == 6:
     header(6, "요일마다 가능한 시간을<br>골라 주세요", "요일별로 달라도 괜찮아요.")
