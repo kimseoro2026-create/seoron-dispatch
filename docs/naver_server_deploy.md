@@ -159,3 +159,46 @@ systemctl status caddy --no-pager
 
 - 계속 쓰지 않으면 `rm /root/seoron-dispatch/.env /root/seoron-dispatch/.streamlit/secrets.toml` 후 콘솔에서 **서버와 공인 IP를 둘 다** 반납한다.
 - 예전 Micro 서버도 같은 방법으로 반납한다.
+
+## 8. 웹 신청 페이지 (/apply, 2026-12-09)
+
+본 앱과 따로 작은 Streamlit 하나를 8502에 띄우고, Caddy가 `/apply`만 그쪽으로 넘깁니다. ACG(포트)는 바꾸지 않습니다.
+
+```bash
+cd /root/seoron-dispatch && git pull
+cat > /etc/systemd/system/seoron-apply.service <<'UNIT'
+[Unit]
+Description=seoron-dispatch apply page
+After=network-online.target
+
+[Service]
+WorkingDirectory=/root/seoron-dispatch
+ExecStart=/root/seoron-dispatch/.venv/bin/python -m streamlit run app/apply.py --server.address 127.0.0.1 --server.port 8502 --server.baseUrlPath apply --server.headless true
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload && systemctl enable --now seoron-apply
+systemctl restart seoron
+```
+
+Caddyfile은 `handle /apply*`를 본 앱보다 **앞에** 둡니다.
+
+```
+<공인IP의 점을 -로>.sslip.io {
+    handle /apply* {
+        reverse_proxy 127.0.0.1:8502
+    }
+    handle {
+        reverse_proxy 127.0.0.1:8501
+    }
+}
+```
+
+`systemctl restart caddy` 후 휴대폰으로 `https://...sslip.io/apply` 를 열어 가상 정보로 1건 내고, 본 앱 지원자 리스트에 1분 안에 들어오는지 봅니다.
+
+- 수신함 `data/store/web_applications.db`는 git 밖이라 `git pull`이 멈추지 않습니다.
+- 예비 링크(Streamlit Cloud)에는 신청 페이지를 두지 않습니다. 다시 켜질 때 파일이 지워져 신청이 사라집니다.
+- 끝나면 `systemctl disable --now seoron-apply` 하고 수신함 파일을 지웁니다.

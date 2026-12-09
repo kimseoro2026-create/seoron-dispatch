@@ -101,14 +101,16 @@ def item_html(r: dict, names: dict | None = None) -> str:
 
 
 # ── 돌봄인력 신청(2026-12-07 사용자 요청) ─────────────────────────────────────────
-# 들어오는 길: ① 홈페이지 온라인 신청(구글 폼 → 구글 시트 자동 불러오기, source 가 '구글 시트'로 시작)
+# 들어오는 길: ① 홈페이지 온라인 신청(구글 폼 → 구글 시트 자동 불러오기, source 가 '구글 시트'로 시작,
+#               또는 웹 신청 페이지 app/apply.py → 수신함 자동 불러오기, source '웹 신청서')
 #             ② 담당자가 받은 신청을 CSV 로 올림 ③ 기존 생활지원사 등을 담당자가 직접 적거나 연결.
 # 알림은 저절로 들어온 ①만 띄운다. ②·③은 담당자가 직접 한 일이다.
 ONLINE_PREFIX = "구글 시트"
+ONLINE_PREFIXES = (ONLINE_PREFIX, "웹 신청서")
 
 
 def is_online(applicant: dict) -> bool:
-    return str(applicant.get("source") or "").startswith(ONLINE_PREFIX)
+    return str(applicant.get("source") or "").startswith(ONLINE_PREFIXES)
 
 
 def _clock(t: str) -> str:

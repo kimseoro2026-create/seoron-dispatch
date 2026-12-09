@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 
 # (내부 이름, 열 이름에 들어 있으면 그 열로 보는 낱말들) — 앞에서부터 먼저 맞는 것을 쓴다
 COLUMNS: list[tuple[str, tuple[str, ...]]] = [
+    ("week_slots", ("요일별",)),          # (선택) 웹 신청서의 '요일별 근무가능 시간'. 구글 폼에는 없다(2026-12-09)
     ("submitted_at", ("타임스탬프", "timestamp", "제출 시각", "제출시각")),
     ("notice", ("모집공고", "확인했")),
     ("quals", ("자격",)),
@@ -101,6 +102,19 @@ def parse_slot(text: str) -> str | None:
     return None
 
 
+def parse_week_slots(text: str) -> dict[int, str]:
+    """'월 오전, 수 단축종일' → {0: '오전', 2: '단축종일'}. 요일마다 시간표 이름 하나(긴 이름부터 찾는다)."""
+    out = {}
+    names = sorted(SLOTS, key=len, reverse=True)
+    for part in re.split(r"[,/]\s*", str(text or "")):
+        part = part.strip()
+        day = next((i for i, ch in enumerate(WEEKDAY_KO) if part.startswith(ch)), None)
+        slot = next((n for n in names if n in part), None)
+        if day is not None and slot:
+            out[day] = slot
+    return out
+
+
 def parse_quals(text: str) -> list[str]:
     return [k for k in QUALS if k in str(text or "")]
 
@@ -132,6 +146,9 @@ def parse_rows(header: list[str], rows: list[list[str]], known_dongs: list[str])
         consent_text = cell("consent")
         consent = bool(consent_text) and "않" not in consent_text
         dongs, anywhere = match_dongs(cell("area"), known_dongs)
+        week = parse_week_slots(cell("week_slots"))       # 요일마다 다른 시간(웹 신청서). 있으면 요일도 여기서
+        if week:
+            days = sorted(week)
         if not name:
             errors.append("성함이 비어 있음")
         if phone is None:
@@ -151,6 +168,7 @@ def parse_rows(header: list[str], rows: list[list[str]], known_dongs: list[str])
             "submitted_at": cell("submitted_at"), "name": name, "phone": phone, "quals": quals,
             "area_text": cell("area"), "dongs": dongs, "anywhere": anywhere, "weekdays": days, "time_slot": slot,
             "consent": True, "notice_checked": len([x for x in re.split(r",\s*", cell("notice")) if x.strip()]),
+            **({"week_slots": {str(d): v for d, v in sorted(week.items())}} if week else {}),
         }))
     return out
 
