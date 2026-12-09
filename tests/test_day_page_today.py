@@ -36,7 +36,7 @@ def test_entered_request_shows_in_list(monkeypatch, _temp_store):
 
     day = day_page()
     day.session_state["goto_date"] = "2026-12-11"       # 같은 세션에서 넘어온 것처럼
-    day.session_state["dm_tab"] = "매칭하기"
+    day.session_state["dm_tab"] = "직접매칭"
     day.run()
     assert not day.exception, [e.message for e in day.exception]
     assert day.selectbox(key="dc_date").value == "2026-12-11"
@@ -52,16 +52,16 @@ def test_ai_plan_first_four_tabs(monkeypatch, _temp_store):
     """첫 탭은 '매칭 결과'. '매칭하기'는 AI 매칭안이 먼저, 다른 방식은 접힌 비교로(12/08)."""
     monkeypatch.setenv("SEORON_TODAY", "2026-12-02")
     at = day_page().run()
-    assert at.session_state["dm_tab"] == "매칭 결과"
+    assert at.session_state["dm_tab"] == "자동 매칭 결과"
     assert list(kpis(at)) == ["전체", "확정", "승인 기다림", "매칭 불가"]   # 규칙 위반 칸은 뺌(12/09)
-    at.session_state["dm_tab"] = "매칭하기"
+    at.session_state["dm_tab"] = "직접매칭"
     at.run()
     assert not at.exception, [e.message for e in at.exception]
     assert at.session_state["dm_algo"] == "AI 최적화"
     assert list(kpis(at)) == ["들어온 요청", "매칭됨", "매칭 불가", "규칙 위반"]
     assert [o for o in at.button_group if o.label == "탭"] or True
     assert any(e.label == "세 방식 비교" for e in at.expander)
-    for t in ("승인하기", "매칭 불가 처리", "매칭 결과"):
+    for t in ("확인·승인하기", "매칭 불가 처리", "자동 매칭 결과"):
         at.session_state["dm_tab"] = t
         at.run()
         assert not at.exception, (t, [e.message for e in at.exception])
@@ -71,7 +71,7 @@ def test_metrics_show_out_of_totals(monkeypatch, _temp_store):
     """숫자 칸에 '몇 명 중 / 몇 건 중'이 바로 보이고, 매칭됨 + 매칭 불가 = 들어온 요청이다(계산값에서)."""
     monkeypatch.setenv("SEORON_TODAY", "2026-12-02")
     at = day_page()
-    at.session_state["dm_tab"] = "매칭하기"
+    at.session_state["dm_tab"] = "직접매칭"
     at.run()
     assert not at.exception, [e.message for e in at.exception]
     k = kpis(at)

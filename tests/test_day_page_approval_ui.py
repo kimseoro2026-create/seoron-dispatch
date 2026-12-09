@@ -16,7 +16,7 @@ def _btn(at, label):
 def _approve_tab():
     from tests._day_helpers import day_page
     at = day_page(180)
-    at.session_state["dm_tab"] = "승인하기"
+    at.session_state["dm_tab"] = "확인·승인하기"
     return at
 
 
@@ -41,7 +41,7 @@ def test_accept_all_then_apply(_temp_store):
     # 새로고침(새 세션)해도 확정이 남아 있고, '매칭 결과'에서 확정 내역이 보인다
     from tests._day_helpers import day_page
     at2 = day_page(180)
-    at2.session_state["dm_tab"] = "매칭 결과"
+    at2.session_state["dm_tab"] = "자동 매칭 결과"
     at2.run()
     assert not at2.exception, [e.message for e in at2.exception]
     assert kpis(at2)["확정"][0] == len(confirmed)
@@ -102,7 +102,7 @@ def test_approve_with_actual_transit_check(_temp_store, monkeypatch):
     monkeypatch.setattr(f0.apiclient, "PlatformClient", lambda *a, **k: object())
 
     at = AppTest.from_file(str(ROOT / "app" / "day_compare.py"), default_timeout=240)
-    at.session_state["dm_tab"] = "승인하기"
+    at.session_state["dm_tab"] = "확인·승인하기"
     at.run()
     at.radio(key="worker_share").set_value("모두 대중교통").run()
     assert not at.exception, [e.message for e in at.exception]
@@ -124,3 +124,21 @@ def test_approve_with_actual_transit_check(_temp_store, monkeypatch):
     assert got == want, "확정 시각이 실제 조회 반영안과 다르다"
     acc = [r for r in Store(_temp_store).audit() if r["action"] == ACCEPT]
     assert acc and all(r["detail"].get("basis") == "transit_actual" for r in acc)
+
+
+def test_decision_starts_as_needs_input(_temp_store):
+    """2026-12-09 팀 의견: 결정은 처음 '입력 필요', '모두 수락으로 채우기' 단추 없음, 고르지 않고 적용하면 막고 알린다."""
+    if not (ROOT / "data" / "processed" / "requests.csv").exists():
+        pytest.skip("생성 데이터 없음")
+    from store import Store
+
+    at = _approve_tab().run()
+    assert not at.exception, [e.message for e in at.exception]
+    assert not [b for b in at.button if b.key == "dm_ap_fill"]
+    assert any("① 결정 고르기" in m.value for m in at.markdown)
+    decs = [v for k, v in at.session_state.to_dict().items() if k.startswith("dm_dec|") and not k.endswith("|v")]
+    assert decs and all(d["결정"] == "입력 필요" for d in decs[0].values())
+    date = at.selectbox(key="dc_date").value
+    at.button(key="dm_ap_apply").click().run()
+    assert any("수락·보류·거부" in w.value for w in at.warning)
+    assert not Store(_temp_store).confirmed(date)

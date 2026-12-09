@@ -94,7 +94,7 @@ def _go_day(day: str) -> None:
 
 
 def _go_focus(day: str, focus: str, note: str = "") -> None:
-    """매칭/돌봄·배정의 딱 그 자리로 간다(focus: approve=승인 표, release=확정 해제). note 는 도착 자리에 빨갛게 적는 글."""
+    """돌봄·배정 승인의 딱 그 자리로 간다(focus: approve=승인 표, release=확정 해제). note 는 도착 자리에 빨갛게 적는 글."""
     st.session_state["goto_focus"] = focus
     st.session_state["goto_note"] = note
     _go_day(day)
@@ -121,6 +121,14 @@ def _set_filter(name: str) -> None:
 
 def _go_page(page: str) -> None:
     st.switch_page(page)
+
+
+def _go_events(day: str, rids: list[str], note: str) -> None:
+    """취소·지연 대응 › 목록으로 가서 그 건들을 빨간 테두리로 보여 준다(2026-12-09 사용자 요청)."""
+    st.session_state["event_date"] = day
+    st.session_state["ev_goto"] = list(rids)
+    st.session_state["ev_goto_note"] = note
+    st.switch_page("events.py")
 
 
 def _go_requests(goto: dict) -> None:
@@ -403,12 +411,13 @@ div.st-key-alert_amber_next div.st-key-btn_next button[data-testid='stBaseButton
 .so-al-dots {border-top:2px dotted #d3d7df;width:100%;height:0;}
 /* 단계 배지: 흰 바탕 · 남색 글자 · 남색 테두리, 글자는 위아래·좌우 여백이 같게(높이 28px, 좌우 12px) */
 .so-step {display:flex;align-items:center;height:28px;}
-.so-step .ln {flex:1;border-top:2px dashed #c9ced8;position:relative;margin:0 -10px 0 8px;}
-.so-step .ln::after {content:'';position:absolute;right:-1px;top:-6px;width:9px;height:9px;border-top:2px solid #9aa1ad;border-right:2px solid #9aa1ad;transform:rotate(45deg);}
+.so-step .ln {flex:1;border-top:1.5px solid #d3d7df;position:relative;margin:0 -6px 0 8px;}   /* 다 안: 가는 실선 + 끝에 작은 점(2026-12-09) */
+.so-step .ln::after {content:'';position:absolute;right:0;top:-3.75px;width:6px;height:6px;border-radius:50%;background:#9aa1ad;}
 .so-step .n, .so-flow .n, .so-flow .n.on, .so-flow .n.done {display:inline-flex !important;align-items:center;justify-content:center;
   height:28px;padding:2px 12px 0 !important;line-height:1 !important;box-sizing:border-box;border-radius:999px;white-space:nowrap;
   background:#fff !important;color:#1f2a44 !important;border:1.5px solid #1f2a44 !important;font-size:0.8rem;font-weight:700;}
 .st-key-todo_side .so-flow {padding-bottom:0 !important;height:28px;}
+.st-key-todo_side .so-flow .n {background:#fbf1cf !important;color:#6b5605 !important;border-color:#c9a227 !important;}   /* 취소·지연: 옅은 노랑 바탕 + 진한 노랑 테두리 */
 .st-key-todo_side .so-flow > div {align-items:center;}
 [data-testid='stMarkdownContainer']:has(> .so-step), [data-testid='stMarkdownContainer']:has(> .so-flow) {margin-bottom:0 !important;}
 .so-step {margin-bottom:-4px !important;}   /* 칸 사이 기본 16px 과 더해 배지-카드 간격 12px */
@@ -923,7 +932,8 @@ if c[STATUS_NEEDS_REVIEW]:
                    "돌봄 요청으로", _go_requests, ({"view": "자료 확인 필요"},)))
 if cancelled:
     missed.append(("", f"취소된 요청 <b>{len(cancelled)}건</b> · 빈자리에 다른 요청을 넣을 수 있는지 확인",
-                   "취소·지연 대응", _go_page, ("events.py",)))
+                   "취소·지연 대응", _go_events, (date, [r["request_id"] for r in cancelled],
+                                                 f"긴급 확인에서 온 자리 · 취소된 요청 {len(cancelled)}건")))
 
 
 def _missed_block() -> None:
@@ -951,7 +961,10 @@ def _missed_block() -> None:
 st.title("오늘의 돌봄 현황")
 # 왼쪽: 날짜 카드 + 놓치고 있는 일, 오른쪽: 날씨 카드(왼쪽 두 칸 높이에 맞춘다)
 h1, h2 = st.columns([2.5, 1.4], vertical_alignment="top")
-if not missed:
+# 긴급 확인이 없거나 적어 왼쪽이 오른쪽(날씨)보다 짧아도 빈칸이 생기지 않게, '오늘 할 일'은 같은 왼쪽 칸에 바로 이어 붙인다
+# (오른쪽 칸은 날씨 아래에 실시간 카드). 시간대별 날씨를 펼치면 그 표가 전체 너비라 예전처럼 두 줄로 나눈다(2026-12-09).
+_stack = not st.session_state.get("wx_open", False)
+if not missed and not _stack:
     # 놓친 일이 없으면 날짜 카드를 오른쪽 날씨 카드 높이까지 늘려, 그 아래 빈자리 없이 '오늘 할 일'이 바로 이어지게 한다.
     st.markdown("<style>[data-testid='stColumn']:has(.st-key-today_card) > [data-testid='stVerticalBlock'] {height:100%;}"
                 "[data-testid='stColumn']:has(.st-key-today_card) > [data-testid='stVerticalBlock'] > div:has(.st-key-today_card)"
@@ -1132,7 +1145,7 @@ def _alert(key: str, tone: str, eyebrow: str, title: str, tip: str, button: str 
 
 
 # 2026-12-07 배치: 왼쪽(날짜 카드와 같은 폭)에 오늘 할 일·내일 매칭 준비, 오른쪽(날씨 아래)에 실시간 자동 접수
-L2, R2 = st.columns([2.5, 1.4], vertical_alignment="top")
+L2, R2 = (h1, h2) if _stack else st.columns([2.5, 1.4], vertical_alignment="top")
 with L2:
     st.markdown("<div class='so-sec'>오늘 할 일</div>" if date == today
                 else f"<div class='so-sec'>{_short(date)} 할 일</div>", unsafe_allow_html=True)
@@ -1183,7 +1196,10 @@ with L2:
                                if _cx + _dl else "<div class='ok'>✓ 없음</div>")
                     st.markdown(f"<div class='so-todo'><div class='k'>취소·지연</div><div class='vv'>{_ev_val}</div></div>",
                                 unsafe_allow_html=True)
-                    _act("대응하기" if _cx + _dl else None, "events", _go_page, ("events.py",))
+                    _ev_ids = [r["request_id"] for r in cancelled] + [e["request_id"] for e in _evs
+                                                                      if e["kind"] in (KIND_DELAY, KIND_EXTEND)]
+                    _act("대응하기" if _cx + _dl else None, "events", _go_events,
+                         (date, _ev_ids, f"오늘 할 일에서 온 자리 · 취소 {_cx}건 · 지연 {_dl}건"))
 
     if next_date:
         nd = next_day_readiness(store, DATA, next_date, algorithm=algorithm)
@@ -1227,6 +1243,13 @@ with st.container(border=True, key="req_list"):
     if _zero:      # 0건 단추는 흐리게
         st.markdown("<style>" + ", ".join(f".st-key-status_filter button:nth-of-type({i})" for i in _zero)
                     + " {opacity:.45;}</style>", unsafe_allow_html=True)
+    # 취소·지연 대응 › '돌봄 목록에서 보기'로 오면 그 상태로 걸러 그 건을 맨 위에 빨갛게 보여 준다(2026-12-09)
+    _gl = st.session_state.pop("status_goto_list", None)
+    _focus_rid = None
+    if _gl:
+        if _gl.get("filter") in opts:
+            st.session_state["status_filter"] = _gl["filter"]
+        _focus_rid = _gl.get("focus")
     if st.session_state.get("status_filter") not in opts:
         st.session_state["status_filter"] = "전체"
     f1, f2, f3, f4 = st.columns([4, 1.1, 1.1, 1.1], vertical_alignment="bottom")
@@ -1272,6 +1295,14 @@ with st.container(border=True, key="req_list"):
         ordered = sorted(shown, key=lambda r: (r["request_id"] not in first_ids, -r["priority"],
                                                ALL_STATUSES.index(r["status"]), r["latest_start_min"])) \
             if pick == "전체" else shown
+        if _focus_rid and any(r["request_id"] == _focus_rid for r in ordered):
+            ordered = sorted(ordered, key=lambda r: r["request_id"] != _focus_rid)
+            st.markdown(f"<span style='display:inline-block;border:1.5px solid #a32d2d;color:#a32d2d;border-radius:6px;"
+                        f"padding:2px 10px;font-size:0.82rem;font-weight:700;margin-bottom:4px'>취소·지연 대응에서 온 자리 · "
+                        f"{html.escape(_focus_rid)}</span>", unsafe_allow_html=True)
+            _scroll_to("req_list")
+        else:
+            _focus_rid = None
         df = pd.DataFrame([{
             "요청": r["request_id"], "어르신": elder_label(r["beneficiary_id"], _enames),
             "서비스": SERVICE_KO[r["service_type"]] + (" · 높음" if r["priority"] >= 2 else ""),
@@ -1284,11 +1315,15 @@ with st.container(border=True, key="req_list"):
             bg, fg = BADGE.get(v, ("#eef0f3", "#4b5262"))
             return f"background-color:{bg};color:{fg};font-weight:600"
 
-        ev = st.dataframe(df.style.map(_badge, subset=["상태"]), hide_index=True, width="stretch",
+        def _hit(row):
+            on = _focus_rid and row["요청"] == _focus_rid
+            return ["background-color:#fff5f5;color:#a32d2d;font-weight:700" if on else "" for _ in row]
+
+        ev = st.dataframe(df.style.apply(_hit, axis=1).map(_badge, subset=["상태"]), hide_index=True, width="stretch",
                           on_select="rerun", selection_mode="single-row", key=f"req_table_{pick}",
                           height=min(38 + 35 * len(df), 460))
         picked = ev.selection.rows if ev and getattr(ev, "selection", None) else []
-        sel_row = ordered[picked[0]] if picked else None
+        sel_row = ordered[picked[0]] if picked else (ordered[0] if _focus_rid else None)
         st.caption("체크박스를 누르면 아래에 자세한 내용이 나옵니다. '높음'은 퇴원 "
                    f"{hp_days}일 이내 어르신입니다.")
 
@@ -1319,5 +1354,5 @@ with st.container(border=True, key="req_list"):
                 st.caption("'누구도 맡을 수 없음'이면 근무·휴게 규칙상 어느 돌보미도 할 수 없는 요청입니다. "
                            "시간 바꾸기, 다른 날, 다른 기관·가족 연결, 그날 근무 바꾸기 중에서 정해 주세요.")
             if r["status"] != STATUS_CONFIRMED:
-                st.button(f"{date} 매칭/돌봄·배정에서 처리하기", key="go_pick", type="primary",
+                st.button(f"{date} 돌봄·배정 승인에서 처리하기", key="go_pick", type="primary",
                           on_click=_go_decide if r["status"] == STATUS_UNASSIGNED else _go_day, args=(date,))

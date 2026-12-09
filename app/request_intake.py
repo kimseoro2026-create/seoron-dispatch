@@ -24,6 +24,6 @@ st.markdown("<style>[data-testid='stMainBlockContainer'] > [data-testid='stVerti
             " {position:sticky;top:117px;z-index:899;padding-top:16px;margin-top:-16px;background:#f3f5f9;box-shadow:0 0 0 100vmax #f3f5f9;"
             "clip-path:inset(-20px -100vmax 0 -100vmax);}</style>", unsafe_allow_html=True)
 
-combined("돌봄 요청", "",
+combined("돌봄 요청·접수", "",
          {"요청 목록": "request_list.py", "상담 메모 붙여넣기": "request_cards.py", "요청 접수": "request_form.py"},
          key="intake_view")

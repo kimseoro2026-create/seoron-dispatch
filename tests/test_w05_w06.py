@@ -98,7 +98,7 @@ def test_day_screen_locks_confirmed_after_approval(_temp_store):
     approve_all(day)
     conf = {c["request_id"]: (c["worker_id"], c["arrive_min"]) for c in Store(_temp_store).confirmed(DATE)}
     assert conf
-    day.session_state["dm_tab"] = "매칭하기"
+    day.session_state["dm_tab"] = "직접매칭"
     day.run()   # 다시 계산: 확정이 잠금으로 들어간다
     assert not day.exception, [e.message for e in day.exception]
     assert any("잠가 두고" in m.value for m in day.markdown)   # 초록 확인 줄(12/08 4탭 개편)
@@ -116,7 +116,7 @@ def test_day_screen_locks_confirmed_after_approval(_temp_store):
 def test_request_scope_and_period_run(_temp_store):
     from streamlit.testing.v1 import AppTest
     day = AppTest.from_file(str(ROOT / "app" / "day_compare.py"), default_timeout=300)
-    day.session_state["dm_tab"] = "매칭하기"   # 첫 탭은 '매칭 결과'(12/08)
+    day.session_state["dm_tab"] = "직접매칭"   # 첫 탭은 '매칭 결과'(12/08)
     day.run()
     day.selectbox(key="dc_date").set_value(DATE).run()
     day.radio(key=f"scope_{DATE}").set_value("가사지원만").run()      # '매칭 조건' 안의 서비스 고르기

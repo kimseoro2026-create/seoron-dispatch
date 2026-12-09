@@ -64,6 +64,6 @@ def test_day_page_includes_confirmed_card(_temp_store):
     assert not at.exception, [e.message for e in at.exception]
     from tests._day_helpers import frame, kpis
     assert (frame(at, "직접 넣은 요청")["직접 넣은 요청"] == "예").sum() == 1
-    at.session_state["dm_tab"] = "매칭하기"   # 규칙 위반 칸은 '매칭하기' 탭에 있다(12/09)
+    at.session_state["dm_tab"] = "직접매칭"   # 규칙 위반 칸은 '매칭하기' 탭에 있다(12/09)
     at.run()
     assert kpis(at)["규칙 위반"][0] == 0                   # 별도 검증기로 다시 검사한 위반 수

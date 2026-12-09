@@ -19,7 +19,7 @@ def test_day_compare_survives_stale_experiment_module(monkeypatch):
     monkeypatch.delattr(ex, "idle_check")   # 예전 모듈 흉내: 진단 함수가 없음
 
     at = AppTest.from_file(str(ROOT / "app" / "day_compare.py"), default_timeout=120)
-    at.session_state["dm_tab"] = "매칭하기"       # 진단·하루 일정은 '매칭하기' 탭에서 쓴다(12/08 4탭 개편)
+    at.session_state["dm_tab"] = "직접매칭"       # 진단·하루 일정은 '매칭하기' 탭에서 쓴다(12/08 4탭 개편)
     at.run()
     assert not at.exception, [e.message for e in at.exception]
     assert hasattr(ex, "idle_check")        # 화면이 모듈을 다시 읽어 복구했다

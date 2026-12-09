@@ -360,7 +360,7 @@ def _detail_buttons(r: dict, where: str) -> None:
         if not r["request_id"].startswith("가져옴-"):      # CSV 자료 불러오기 탭은 뺐다(2026-12-08)
             st.button("확인하러 가기", key=f"rl_go_fix_{where}", on_click=_go_tab, args=("상담 메모 붙여넣기",))
     elif status_of(r) not in ("-", SHOW[STATUS_CANCELLED]):
-        st.button("매칭/돌봄·배정으로", key=f"rl_go_day_{where}", on_click=_go_day, args=(r["service_date"],))
+        st.button("돌봄·배정 승인으로", key=f"rl_go_day_{where}", on_click=_go_day, args=(r["service_date"],))
 
 
 with left:

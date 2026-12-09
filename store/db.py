@@ -109,6 +109,9 @@ CREATE TABLE IF NOT EXISTS applicants(
   applicant_id TEXT PRIMARY KEY, phone TEXT NOT NULL UNIQUE, payload_json TEXT NOT NULL, source TEXT NOT NULL,
   status TEXT NOT NULL, worker_id TEXT, reason TEXT NOT NULL DEFAULT '', decided_by TEXT NOT NULL DEFAULT '',
   decided_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS elder_profiles(
+  beneficiary_id TEXT PRIMARY KEY, payload_json TEXT NOT NULL, version INTEGER NOT NULL,
+  updated_at TEXT NOT NULL, actor TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS audit_logs(
   id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT NOT NULL, action TEXT NOT NULL,
   entity_type TEXT NOT NULL, entity_id TEXT NOT NULL, service_date TEXT,
@@ -616,6 +619,39 @@ class Store:
                  "lon": r["lon"], "location_source": r["location_source"], **json.loads(r["payload_json"])}
                 for r in rows]
 
+    # ── 어르신 정보(담당자가 고친 값) (2026-12-09) ─────────────────────────
+    ELDER_FIELDS = ("phone", "guardian_relation", "guardian_phone", "mobility", "note", "cautions", "discharge_date")
+
+    def save_elder_profile(self, beneficiary_id: str, profile: dict, *, actor: str) -> None:
+        """어르신 연락처·보호자·이동·특이사항을 저장한다(가상 기본값 위에 덮어씀). 바뀐 칸만 감사 기록에 남긴다."""
+        if not actor.strip():
+            raise ValueError("처리자가 필요합니다")
+        data = {k: str(profile.get(k) or "").strip() for k in self.ELDER_FIELDS}
+        now = _now()
+        with self._tx(immediate=True) as con:
+            old = con.execute("SELECT payload_json, version FROM elder_profiles WHERE beneficiary_id=?",
+                              (beneficiary_id,)).fetchone()
+            prev = json.loads(old["payload_json"]) if old else {}
+            changed = sorted(k for k in data if data[k] != prev.get(k, None if old is None else ""))
+            if old is not None and not changed:
+                return
+            before, after = (0, 1) if old is None else (int(old["version"]), int(old["version"]) + 1)
+            con.execute("INSERT INTO elder_profiles(beneficiary_id, payload_json, version, updated_at, actor)"
+                        " VALUES (?,?,?,?,?) ON CONFLICT(beneficiary_id) DO UPDATE SET payload_json=excluded.payload_json,"
+                        " version=excluded.version, updated_at=excluded.updated_at, actor=excluded.actor",
+                        (beneficiary_id, _dumps(data), after, now, actor))
+            self._audit(con, actor, "elder:profile", "elder", beneficiary_id, None, before, after,
+                        {"changed": changed})
+
+    def elder_profiles(self) -> dict[str, dict]:
+        con = self._connect()
+        try:
+            rows = con.execute("SELECT * FROM elder_profiles").fetchall()
+        finally:
+            con.close()
+        return {r["beneficiary_id"]: {**json.loads(r["payload_json"]), "_version": r["version"],
+                                      "_updated_at": r["updated_at"], "_actor": r["actor"]} for r in rows}
+
     def worker_profiles(self) -> dict[str, dict]:
         con = self._connect()
         try:
@@ -866,6 +902,17 @@ class Store:
             con.close()
         return {f"{r['beneficiary_id']}|{r['service_type']}": int(r["m"]) for r in rows}
 
+    def confirmed_all(self) -> list[dict]:
+        """모든 날의 확정 배정(어르신 명단의 최근·다음 돌봄, 이번 달 쓴 시간 계산용)."""
+        con = self._connect()
+        try:
+            rows = con.execute("SELECT request_id, worker_id, service_date, arrive_min, beneficiary_id, service_type,"
+                               " quota_minutes FROM assignments WHERE status='confirmed'"
+                               " ORDER BY service_date, arrive_min").fetchall()
+        finally:
+            con.close()
+        return [dict(r) for r in rows]
+
     def confirmed_dates(self, worker_id: str | None = None) -> list[str]:
         con = self._connect()
         try:
@@ -880,6 +927,17 @@ class Store:
         return [r["service_date"] for r in rows]
 
     # ── 취소·지연 이벤트 (W07, FR-29·30, AT-09) ────────────────────────────
+    def cancelled_assignments(self, service_date: str) -> list[dict]:
+        """그날 취소된 배정(누가 몇 시에 가기로 했던 건지). 시간표에 빈 자리로 보여 줄 때 쓴다."""
+        con = self._connect()
+        try:
+            rows = con.execute("SELECT request_id, worker_id, arrive_min FROM assignments"
+                               " WHERE service_date=? AND status='cancelled' ORDER BY arrive_min",
+                               (service_date,)).fetchall()
+        finally:
+            con.close()
+        return [dict(r) for r in rows]
+
     def cancelled_ids(self, service_date: str) -> list[str]:
         con = self._connect()
         try:
@@ -1316,6 +1374,36 @@ class Store:
         try:
             rows = con.execute("SELECT * FROM audit_logs WHERE actor=? ORDER BY id DESC LIMIT ?",
                                (actor, limit)).fetchall()
+        finally:
+            con.close()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["detail"] = json.loads(d.pop("detail_json"))
+            out.append(d)
+        return out
+
+    def audit_all(self, limit: int = 50000) -> list[dict]:
+        """그동안의 모든 처리 기록, 최근 것부터(처리 기록 화면용)."""
+        con = self._connect()
+        try:
+            rows = con.execute("SELECT * FROM audit_logs ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+        finally:
+            con.close()
+        out = []
+        for r in rows:
+            x = dict(r)
+            x["detail"] = json.loads(x.pop("detail_json"))
+            out.append(x)
+        return out
+
+    def audit_for(self, service_date: str, limit: int = 2000) -> list[dict]:
+        """그날 처리 기록, 최근 것부터(처리 기록 화면용). 운영일이 없는 기록(인력 정보 등)은 그날 한 것만."""
+        con = self._connect()
+        try:
+            rows = con.execute("SELECT * FROM audit_logs WHERE service_date=? OR"
+                               " ((service_date IS NULL OR service_date='') AND substr(at,1,10)=?)"
+                               " ORDER BY id DESC LIMIT ?", (service_date, service_date, limit)).fetchall()
         finally:
             con.close()
         out = []

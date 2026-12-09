@@ -292,7 +292,8 @@ styled = (table.drop(columns=["id"]).style
 event = st.dataframe(
     styled, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row", key="people_table",
     height=(len(table) + 1) * 35 + 3,
-    column_config={"인력": st.column_config.TextColumn(width="medium"),
+    column_config={"인력": st.column_config.TextColumn("☏ 인력", width="medium",
+                                                     help="돌보미에게 미리 전화해 일정·이동·주의할 점을 알리고, 갈 수 있는지 확인함"),
                    **{c: st.column_config.TextColumn(width="small") for c in day_cols},
                    "주 근무": st.column_config.TextColumn(width="small")},
 )
@@ -309,7 +310,10 @@ st.caption("표에서 사람을 누르면 아래에서 자세히 보고 고칠 �
 if st.session_state.get("people_flash"):
     st.toast(st.session_state.pop("people_flash"), icon=":material/check_circle:")
 with st.container(border=True):
-    st.subheader(_name(wid))
+    with st.container(horizontal=True, vertical_alignment="center", key="people_head"):
+        st.subheader(_name(wid))
+        from app._contact import contact_popover          # 연락처: 누르면 번호와 복사 단추(2026-12-09)
+        contact_popover("연락처", "worker", wid, _name(wid), key=f"people_ct_{wid}")
     badges = [("활동 중", "green") if p.get("active", True) else ("중지", "gray")]
     if wid in over:
         badges.append(("주 한도 넘음", "red"))
@@ -468,7 +472,7 @@ with st.container(border=True):
     with t_sched:
         conf_dates = [d for d in store.confirmed_dates() if any(c["worker_id"] == wid for c in store.confirmed(d))]
         if not conf_dates:
-            st.info("아직 확정된 일정이 없어요. '매칭/돌봄·배정'에서 승인하면 여기에 보여요.")
+            st.info("아직 확정된 일정이 없어요. '돌봄·배정 승인'에서 승인하면 여기에 보여요.")
         else:
             from planner.baseline import _occupancy
             from planner.breaks import label as break_label

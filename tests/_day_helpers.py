@@ -45,14 +45,19 @@ def frames(at, column: str):
 
 
 def accept_all(at):
-    """지금 열린 '승인하기' 탭에서 '모두 수락으로 채우기' → '승인 적용'."""
-    at.button(key="dm_ap_fill").click().run()
+    """지금 열린 '승인하기' 탭에서 결정 칸을 모두 '수락'으로 채우고 → '승인 적용'.
+    (2026-12-09 '모두 수락으로 채우기' 단추를 없애서, 표가 읽는 결정 값을 세션에서 직접 채운다)"""
+    for k, v in dict(at.session_state.to_dict()).items():
+        if k.startswith("dm_dec|") and not k.endswith("|v") and isinstance(v, dict) and v:
+            at.session_state[k] = {rid: {"결정": "수락", "거부 사유": d.get("거부 사유", "")} for rid, d in v.items()}
+            at.session_state[k + "|v"] = at.session_state[k + "|v"] + 1
+    at.run()
     at.button(key="dm_ap_apply").click().run()
     return at
 
 
 def approve_all(at):
     """'승인하기' 탭에서 모두 수락하고 승인 적용한다."""
-    at.session_state["dm_tab"] = "승인하기"
+    at.session_state["dm_tab"] = "확인·승인하기"
     at.run()
     return accept_all(at)
