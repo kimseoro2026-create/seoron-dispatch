@@ -273,3 +273,25 @@ curl -s $SITE/ | grep -c og:title                                 # 0 (사람에
 - 카카오톡은 미리보기를 한동안 저장해 둡니다. 설정 전에 링크를 한 번 보냈다면, 카카오 디벨로퍼스의 **공유 디버거**(developers.kakao.com/tool/debugger/sharing)에서 주소를 넣고 "캐시 초기화"를 누릅니다(카카오 계정 로그인 필요).
 - `X-Robots-Tag`와 `robots.txt`는 검색 엔진에 이 서버가 나오지 않게 합니다. 미리보기 봇은 `robots.txt`에서 따로 허용합니다.
 - 코드를 다시 받은 뒤 `web/`의 그림을 바꿨다면 위의 `cp`·`sed` 두 줄만 다시 합니다.
+
+## 10. 도메인 연결 (on2care.com, 2026-12-10)
+
+심사·시연 주소를 `https://www.on2care.com`으로 쓴다. sslip.io 주소도 그대로 열린다(같은 서버, 같은 앱).
+
+1. **가비아 DNS 관리툴**(`dns.gabia.com`, 도메인 상세의 'DNS 호스트' 메뉴가 아님) → `on2care.com` 설정 → 레코드 수정:
+   A `@` → `<공인IP>`, A `www` → `<공인IP>`, TTL 600. 네임서버는 가비아 기본값 그대로 둔다.
+2. 반영 확인(PC): `nslookup www.on2care.com 8.8.8.8` 의 Address 가 공인 IP 이면 다음으로. 반영 전에 3을 하면 인증서 발급이 실패한다.
+3. 서버(SSH 접속 후, 프롬프트가 `root@...#` 인지 확인):
+
+```bash
+cp /etc/caddy/Caddyfile /etc/caddy/Caddyfile.bak-1210
+sed -i -E 's#^([0-9-]+\.sslip\.io) \{#\1, on2care.com, www.on2care.com {#' /etc/caddy/Caddyfile
+grep -n sslip /etc/caddy/Caddyfile        # 1:<…>.sslip.io, on2care.com, www.on2care.com {
+caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile && systemctl reload caddy
+cd /root/seoron-dispatch && rm -rf /srv/seoron-web && mkdir -p /srv/seoron-web && cp -r web/. /srv/seoron-web/ \
+  && sed -i "s#__SITE__#https://www.on2care.com#g" /srv/seoron-web/og/*.html && chmod -R a+rX /srv/seoron-web
+```
+
+- Caddy가 새 주소의 인증서를 자동으로 받고 갱신한다. 되돌리기: `cp /etc/caddy/Caddyfile.bak-1210 /etc/caddy/Caddyfile && systemctl reload caddy`.
+- 링크 미리보기(9절)의 주소는 이제 `https://www.on2care.com`이다. `web/`을 다시 복사할 때 `SITE`도 이 주소로 쓴다.
+- 도메인 만기 2027-12-10(가비아). 계속 쓰지 않으면 연장하지 않으면 된다.
